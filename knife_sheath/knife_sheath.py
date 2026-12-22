@@ -19,7 +19,7 @@ BLADE_L = 95.0        # длина клинка, мм
 BLADE_T = 2.0         # толщина клинка (обух), мм
 
 # ---------------- Канал под клинок ----------------
-SLOT_T = 2.0          # толщина щели. Выбрать по тестовому срезу (2.0 / 2.5 / 3.0)
+SLOT_T = 2.5          # толщина щели (2.0 — слишком туго, держит фиксатор ниже)
 SLOT_W_GAP = 0.0      # доп. зазор по ширине на сторону (запас уже учтён в BLADE_W)
 SLOT_EXTRA_L = 3.0    # запас по длине (кончик не упирается в дно)
 MOUTH_CHAMFER = 1.0   # фаска на входе, чтобы клинок легко заходил
@@ -36,9 +36,17 @@ GROOVE_W = 4.0             # ширина канавки (под верёвку 
 RIB_W = 2.0                # ширина буртика по краям канавки
 RIB_H = 1.5                # высота буртика над корпусом
 
-# ---------------- Тестовые срезы устья ----------------
-TEST_H = 5.0
-TEST_SLOTS = [2.0, 2.5, 3.0]
+# ---------------- Фиксатор клинка ----------------
+# Полоска на одной плоской стенке щели: в этом месте щель сужается до SLOT_T - CLIP_H.
+CLIP_W = 2.0          # ширина полоски (поперёк клинка), мм
+CLIP_L = 5.0          # длина вдоль клинка, мм (вместе со скосами)
+CLIP_H = 0.5          # высота полоски, мм (насколько поджимает)
+CLIP_RAMP = 1.5       # длина скосов на концах, чтобы клинок не цеплялся
+CLIP_POS = 10.0       # от устья до центра полоски, мм
+CLIP_X = 0.0          # смещение поперёк щели от центра, мм
+
+# ---------------- Тестовый срез с фиксатором ----------------
+TEST_H = CLIP_POS + CLIP_L / 2 + 3.0
 
 OUT = Path(__file__).resolve().parent / "out"
 
@@ -63,6 +71,17 @@ def slot_cut(slot_t, z0, height):
             .rect(SLOT_W, slot_t).extrude(height))
 
 
+def clip(slot_t, zc):
+    """Полоска-фиксатор: трапеция в сечении YZ, выдавленная по X на CLIP_W."""
+    y0 = slot_t / 2 + 0.3          # заходит в стенку, чтобы слиться с ней
+    y1 = slot_t / 2 - CLIP_H
+    pts = [(y0, zc - CLIP_L / 2), (slot_t / 2, zc - CLIP_L / 2),
+           (y1, zc - CLIP_L / 2 + CLIP_RAMP), (y1, zc + CLIP_L / 2 - CLIP_RAMP),
+           (slot_t / 2, zc + CLIP_L / 2), (y0, zc + CLIP_L / 2)]
+    return (cq.Workplane("YZ").workplane(offset=CLIP_X - CLIP_W / 2)
+            .polyline(pts).close().extrude(CLIP_W))
+
+
 def sheath(slot_t=SLOT_T):
     width, thick = outer_dims(slot_t)
     h = BOTTOM + SLOT_L
@@ -84,13 +103,14 @@ def sheath(slot_t=SLOT_T):
              .rect(SLOT_W + 2 * MOUTH_CHAMFER, slot_t + 2 * MOUTH_CHAMFER)
              .loft())
     body = body.cut(mouth)
+    body = body.union(clip(slot_t, h - CLIP_POS))
     if DRAIN_D > 0:
         body = body.cut(cq.Workplane("XY").circle(DRAIN_D / 2).extrude(BOTTOM + 1).translate((0, 0, -0.5)))
     return body
 
 
-def test_slice(slot_t, marks):
-    """Срез устья высотой TEST_H. Метки-насечки на торце: 1 = первый вариант и т.д."""
+def test_slice(slot_t=SLOT_T):
+    """Верх ножен высотой TEST_H с фиксатором — проверить, как держит."""
     width, thick = outer_dims(slot_t)
     ring = stadium(width, thick, TEST_H).cut(slot_cut(slot_t, -1, TEST_H + 2))
     mouth = (cq.Workplane("XY").workplane(offset=TEST_H - MOUTH_CHAMFER)
@@ -99,11 +119,7 @@ def test_slice(slot_t, marks):
              .rect(SLOT_W + 2 * MOUTH_CHAMFER, slot_t + 2 * MOUTH_CHAMFER)
              .loft())
     ring = ring.cut(mouth)
-    for i in range(marks):
-        x = -width / 2 + 4 + i * 2.5
-        notch = cq.Workplane("XY").box(1.0, 1.2, TEST_H + 2).translate((x, thick / 2, TEST_H / 2))
-        ring = ring.cut(notch)
-    return ring
+    return ring.union(clip(slot_t, TEST_H - CLIP_POS))
 
 
 def export(shape, name):
@@ -116,5 +132,4 @@ def export(shape, name):
 
 if __name__ == "__main__":
     export(sheath(), "sheath")
-    for i, t in enumerate(TEST_SLOTS, 1):
-        export(test_slice(t, i), f"test_slot_{t:.1f}mm")
+    export(test_slice(), "test_clip")

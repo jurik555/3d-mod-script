@@ -22,7 +22,10 @@ BLADE_T = 2.0         # толщина клинка (обух), мм
 SLOT_T = 2.5          # толщина щели (2.0 — слишком туго, держит фиксатор ниже)
 SLOT_W_GAP = 0.0      # доп. зазор по ширине на сторону (запас уже учтён в BLADE_W)
 SLOT_EXTRA_L = 3.0    # запас по длине (кончик не упирается в дно)
-MOUTH_CHAMFER = 1.0   # фаска на входе, чтобы клинок легко заходил
+MOUTH_CHAMFER = 0.6   # фаска по краю входа
+MOUTH_STEP = 1.0      # уступ на входе: на сколько вход шире щели на сторону, мм
+MOUTH_DEPTH = 4.0     # глубина широкой части входа, мм (дальше скос 45° к щели)
+MOUTH_COLLAR = 1.5    # утолщение корпуса у входа, чтобы стенка не стала тонкой
 
 # ---------------- Корпус ----------------
 WALL = 2.5            # стенка по бокам (по ширине клинка)
@@ -82,6 +85,27 @@ def clip(slot_t, zc):
             .polyline(pts).close().extrude(CLIP_W))
 
 
+def collar(width, thick, top):
+    """Утолщение корпуса у входа под уступ."""
+    hc = MOUTH_DEPTH + MOUTH_STEP + 2.0
+    c = stadium(width, thick, hc, offset=MOUTH_COLLAR).translate((0, 0, top - hc))
+    c = c.faces(">Z").edges().fillet(0.8)
+    return c.faces("<Z").chamfer(MOUTH_COLLAR * 0.9)
+
+
+def mouth_cut(body, slot_t, top):
+    """Вход: широкая часть (уступ) глубиной MOUTH_DEPTH, скос 45° к щели, фаска по краю."""
+    w2, t2 = SLOT_W + 2 * MOUTH_STEP, slot_t + 2 * MOUTH_STEP
+    z_pocket = top - MOUTH_DEPTH
+    pocket = cq.Workplane("XY").workplane(offset=z_pocket).rect(w2, t2).extrude(MOUTH_DEPTH + 1)
+    ramp = (cq.Workplane("XY").workplane(offset=z_pocket - MOUTH_STEP)
+            .rect(SLOT_W, slot_t).workplane(offset=MOUTH_STEP + 0.01).rect(w2, t2).loft())
+    edge = (cq.Workplane("XY").workplane(offset=top - MOUTH_CHAMFER)
+            .rect(w2, t2).workplane(offset=MOUTH_CHAMFER + 0.01)
+            .rect(w2 + 2 * MOUTH_CHAMFER, t2 + 2 * MOUTH_CHAMFER).loft())
+    return body.cut(pocket).cut(ramp).cut(edge)
+
+
 def sheath(slot_t=SLOT_T):
     width, thick = outer_dims(slot_t)
     h = BOTTOM + SLOT_L
@@ -95,14 +119,9 @@ def sheath(slot_t=SLOT_T):
             rib = rib.edges().fillet(0.6)
             body = body.union(rib)
 
+    body = body.union(collar(width, thick, h))
     body = body.cut(slot_cut(slot_t, BOTTOM, SLOT_L + 1))
-    # фаска на входе
-    mouth = (cq.Workplane("XY").workplane(offset=h - MOUTH_CHAMFER)
-             .rect(SLOT_W, slot_t)
-             .workplane(offset=MOUTH_CHAMFER + 0.01)
-             .rect(SLOT_W + 2 * MOUTH_CHAMFER, slot_t + 2 * MOUTH_CHAMFER)
-             .loft())
-    body = body.cut(mouth)
+    body = mouth_cut(body, slot_t, h)
     body = body.union(clip(slot_t, h - CLIP_POS))
     if DRAIN_D > 0:
         body = body.cut(cq.Workplane("XY").circle(DRAIN_D / 2).extrude(BOTTOM + 1).translate((0, 0, -0.5)))
@@ -112,13 +131,8 @@ def sheath(slot_t=SLOT_T):
 def test_slice(slot_t=SLOT_T):
     """Верх ножен высотой TEST_H с фиксатором — проверить, как держит."""
     width, thick = outer_dims(slot_t)
-    ring = stadium(width, thick, TEST_H).cut(slot_cut(slot_t, -1, TEST_H + 2))
-    mouth = (cq.Workplane("XY").workplane(offset=TEST_H - MOUTH_CHAMFER)
-             .rect(SLOT_W, slot_t)
-             .workplane(offset=MOUTH_CHAMFER + 0.01)
-             .rect(SLOT_W + 2 * MOUTH_CHAMFER, slot_t + 2 * MOUTH_CHAMFER)
-             .loft())
-    ring = ring.cut(mouth)
+    ring = stadium(width, thick, TEST_H).union(collar(width, thick, TEST_H)).cut(slot_cut(slot_t, -1, TEST_H + 2))
+    ring = mouth_cut(ring, slot_t, TEST_H)
     return ring.union(clip(slot_t, TEST_H - CLIP_POS))
 
 

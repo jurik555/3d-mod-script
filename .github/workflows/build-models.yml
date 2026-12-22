@@ -26,12 +26,12 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Generate STEP and STL
-        run: rm -rf out && python drone_frame.py
+        run: rm -rf out && python drone_frame.py --check
 
       - name: Upload models
         uses: actions/upload-artifact@v5
         with:
-          name: drone-case-models
+          name: drone-models
           path: out/
 
       - name: Commit updated models

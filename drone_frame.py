@@ -1,41 +1,48 @@
-"""Параметрическая рама-корпус спасательного дрона (CadQuery).
+"""Параметрическая рама-корпус спасательного дрона, версия 3 (CadQuery).
 
-Своя рама вместо F450: обтекаемый корпус, внутри вся электроника, провода и батарея,
-ESC в лучах, моторы на стойках над корпусом.
-Запуск:  python drone_frame.py
+Запуск:  python drone_frame.py [--check]    (--check: поиск пересечений деталей)
 Результат: папка out/ с STEP (для Onshape) и STL (для печати) по каждой детали
 и общий STEP сборки с макетами компонентов.
 
 Оси: X вперёд (по стрелке Pixhawk), Y влево, Z вверх. Все размеры в мм.
-Z = 0 — нижняя плоскость палубы (верх лучей).
+Z = 0 — нижняя плоскость палубы (верх лучей) и линия разъёма корпуса.
 Параметры с пометкой "ИЗМЕРИТЬ" взяты из спецификаций или угаданы.
 
-Корпус — лофт по сечениям (таблицы UPPER_STATIONS и LOWER_STATIONS):
-верхняя половина — крышка, нижняя — отсек батареи. Форму меняют цифрами в таблицах.
+Форма корпуса — две гладкие поверхности: фюзеляж FUSELAGE и брюхо BELLY.
+Каждая задана таблицей сечений, между сечениями плавные сплайны, нос и хвост
+скругляются сами. Чтобы изменить форму, правьте цифры в таблицах.
 
 Детали:
-  deck          палуба: несущая плита, сверху электроника, снизу лучи, нижний корпус, гимбал
-  canopy        верхний обтекатель над электроникой (печать с поддержками внутри)
-  lower_shell   нижний корпус: отсек батареи, точки крепления сбрасываемого контейнера
-  tail_cap      хвостовой люк: батарея вставляется сзади, два барашковых винта M3 по бокам
-  arm x4        полый луч, внутри ESC
-  arm_cover x4  нижняя крышка луча с прорезями для охлаждения ESC и слива воды
-  motor_pod x4  стойка мотора: поднимает винты выше корпуса
-  leg x4        опора шасси под мотором
-  flow_bracket  кронштейн MTF-02P под любым лучом
+  canopy_front, canopy_rear  обтекатель из двух частей, стык на винтах M3 изнутри
+  deck          палуба: сверху электроника, снизу лучи, нижний корпус, гимбал
+  lower_shell   нижний корпус: батарея, точки крепления контейнера
+  chin          подбородок: обводка вокруг гимбала под носом
+  tail_cap      хвостовой люк: батарея вставляется сзади, 2 винта M3 по бокам
+  arm x4, arm_cover x4, motor_pod x4, leg x4, flow_bracket
 """
 
 import math
+import sys
+from itertools import combinations
 from pathlib import Path
 
 import cadquery as cq
+import numpy as np
+import trimesh
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCP.GeomAPI import GeomAPI_PointsToBSplineSurface
+from OCP.TColgp import TColgp_Array2OfPnt
+from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+from scipy.interpolate import PchipInterpolator
 
 # ---------------------------------------------------------------------------
 # Печать: Elegoo Neptune 4, PETG
 # ---------------------------------------------------------------------------
 BED_X, BED_Y, BED_Z = 225, 225, 265
+PETG_DENSITY = 1.27  # г/см3
 FIT = 0.3            # зазор на сторону для посадки
 WALL = 2.4           # стенки (6 периметров при сопле 0.4)
+SKIN = 1.6           # обшивка корпуса (4 периметра): легче, чем WALL
 INSERT_D = 4.2       # отверстие под термовставку M3 (ИЗМЕРИТЬ вставку)
 INSERT_H = 5.0       # глубина под термовставку
 M3_CLEAR = 3.4       # сквозное отверстие под винт M3
@@ -80,123 +87,243 @@ MOTOR_SHAFT_D = 8.0
 MOTOR_D, MOTOR_H = 28.0, 30.0      # для макета и расчёта высоты винтов
 PROP_D = 254.0                     # 10 дюймов
 PROP_HUB_H = 6.0                   # от верха мотора до плоскости винта
-PROP_CLEAR = 6.0                   # зазор в плане от концов винтов
-PROP_VCLEAR = 12.0                 # зазор по высоте над обтекателем
+PROP_CLEAR = 6.0                   # минимальный зазор от винта до корпуса
 
 # ---------------------------------------------------------------------------
-# Компоновка по длине (от носа назад)
+# Форма корпуса
 # ---------------------------------------------------------------------------
-BODY_FRONT = 115.0
-GIMBAL_SPACER = 5.0
-GIMBAL_X = BODY_FRONT - GIMBAL[0] / 2 - 2.0
-LOWER_FRONT = GIMBAL_X - GIMBAL[0] / 2 - 2.0     # нижний корпус кончается перед гимбалом
-BATT_FRONT = LOWER_FRONT - 8.0
-BATT_REAR = BATT_FRONT - BATTERY[0] - BATT_SLIDE
-X_TAIL = BATT_REAR - 1.0                         # стык нижнего корпуса и хвостового люка
-TAIL_LEN = 10.0
-BODY_REAR = X_TAIL - TAIL_LEN
-LOWER_Z = -(BATTERY[2] + BATT_FOAM + WALL + FIT)  # низ нижнего корпуса
-
-# Сечения корпуса: (x, полуширина, верх обтекателя z) и (x, полуширина, низ z)
-R_TOP, R_BOTTOM = 30.0, 22.0       # радиусы скругления сечений
-UPPER_STATIONS = [
-    (BODY_REAR, 50.0, 24.0),
-    (BODY_REAR + 12, 78.0, 34.0),
-    (-70.0, 90.0, 44.0),
-    (-20.0, 90.0, 54.0),
-    (40.0, 90.0, 52.0),
-    (75.0, 88.0, 42.0),
-    (BODY_FRONT, 40.0, 18.0),
-]
-LOWER_STATIONS = [
-    (BODY_REAR, 60.0, LOWER_Z + 12),
-    (X_TAIL, 86.0, LOWER_Z),
-    (-70.0, 90.0, LOWER_Z),
-    (-20.0, 90.0, LOWER_Z),
-    (LOWER_FRONT, 90.0, LOWER_Z),
-]
-LOWER_FRONT_R = 8.0                # скругление переднего торца нижнего корпуса
+# Сечение (x, полуширина, высота вверх, глубина вниз, z самого широкого места).
+# end_p: острота концов (нос, хвост): 2 — эллипс, больше — тупее.
+# n: форма сечения: 2 — эллипс, больше — ближе к прямоугольнику.
+FUSELAGE = dict(front=156.0, rear=-180.0, end_p=(2.3, 1.9), n=2.35, sections=[
+    (156, 58, 34, 25, 6),
+    (110, 61, 44, 24, 7),
+    (60, 68, 53, 26, 8),
+    (0, 71, 58, 30, 8),
+    (-60, 69, 57, 32, 9),
+    (-110, 63, 51, 33, 11),
+    (-180, 52, 42, 30, 15),
+])
+BELLY = dict(front=57.0, rear=-172.0, end_p=(6.0, 2.2), n=2.7, sections=[
+    (57, 62, 10, 55, 0),
+    (0, 66, 10, 55, 0),
+    (-60, 65, 10, 55, 0),
+    (-110, 58, 10, 55, 0),
+    (-172, 44, 10, 44, 0),
+])
 
 DECK_T = 5.0
-RIM_T, RIM_H = 1.6, 5.0            # бортик-лабиринт под обтекателем
+DECK_X = (-104.0, 118.0)
+X_JOINT = 0.0                      # стык передней и задней половины обтекателя
+X_CHIN = 57.5                      # стык нижнего корпуса и подбородка
+X_NOSE = 122.0                     # дальше вперёд нос целиком в обтекателе
+X_TAIL = -92.0                     # стык нижнего корпуса и хвостового люка
 
 # Раскладка на палубе (центры)
-CABLE_GAP = 12.0
 PIXHAWK_POS = (0.0, 0.0)
-OPI_POS = (-(DAMPER_PLATE[0] / 2 + CABLE_GAP + OPI[1] / 2), 0.0)
-PDB_POS = (15.0, 56.0)
-RX_POS = (-10.0, -54.0)
-PM_POS = (30.0, -56.0)
-BATT_SLOT = (8.0, 30.0)
-BATT_SLOT_POS = (-(DAMPER_PLATE[0] / 2 + CABLE_GAP / 2), 0.0)
-CANOPY_SCREWS = [(x, y) for x in (-40.0, 40.0) for y in (-79.0, 79.0)]
-LOWER_SCREWS = [(-30.0, -81.0), (-30.0, 81.0), (20.0, -81.0), (20.0, 81.0),
-                (LOWER_FRONT - 3.0, 0.0)]
+OPI_POS = (-76.0, 0.0)
+PDB_POS = (75.0, 0.0)
+RX_POS = (0.0, -49.5)
+PM_POS = (0.0, 50.0)
+CABLE_NOTCH = (8.0, 26.0)          # вырез у хвоста под провод батареи (разъём у люка)
+CANOPY_SCREW_X = (98.0, 29.0, -92.0)   # винты обтекателя по бортам
+CANOPY_SCREW_Z = 11.0
+TAB_T, TAB_L = 7.5, 9.0
+LOWER_SCREWS = [(0.0, 48.0), (0.0, -48.0), (-75.5, 41.0), (-75.5, -41.0), (48.5, 0.0)]
+CHIN_SCREWS = [(107.0, 37.5), (107.0, -37.5)]
+
+# Гимбал
+GIMBAL_X = 86.0
+GIMBAL_SPACER = 5.0
+GIMBAL_OPENING = (57.0, 61.0)
 
 # Обтекатель
+JOINT_T, JOINT_W, JOINT_Z = 4.0, 8.0, 22.0
+JOINT_ANGLES = (22.0, 56.0, 90.0, 124.0, 158.0)
 GPS_HOLDER_HOLES = (27.0, 27.0)    # шаг отверстий основания стойки GPS (ИЗМЕРИТЬ)
-GPS_HOLDER_POS = (-20.0, 0.0)
-GPS_PAD_D = 44.0
+GPS_HOLDER_POS = (-38.0, 0.0)
+GPS_PAD_D = 46.0
 GPS_CABLE_D = 8.0
 SAFETY_D = 12.0                    # корпус кнопки safety (ИЗМЕРИТЬ)
-SAFETY_POS = (45.0, -30.0)
-VENT_X = (-40.0, 0.0)              # вентиляция в бортах под козырьками
-VENT_Z = (DECK_T + RIM_H + 3, DECK_T + RIM_H + 15)
-VENT_W, VENT_N = 3.0, 6
-HOOD_GAP, HOOD_T = 4.0, 1.6
+SAFETY_POS = (-112.0, 0.0)
+GILL_X, GILL_L, GILL_W = -58.0, 30.0, 2.6    # жабры: наклонены, вода не затекает
+GILL_Z = (22.0, 28.0, 34.0)
+INTAKE_X, INTAKE_W, INTAKE_L = 116.0, 36.0, 9.0   # ниша на носу, глухая: дождь не попадает
+EYE_X, EYE_Z, EYE_SIZE, EYE_DEPTH = 134.0, 13.0, (26.0, 13.0), 1.0
 
-# Нижний корпус и хвост
-RAIL_H = 3.0                       # направляющие батареи по полу
-SLEEVE_L = 10.0                    # юбка хвостового люка внутрь корпуса
-TAIL_SCREW_Z = LOWER_Z / 2
-CONTAINER_HOLES = (80.0, 80.0)     # точки крепления будущего сбрасываемого контейнера
-CONTAINER_X = (X_TAIL + LOWER_FRONT) / 2
+# Батарея и контейнер
+BATT_FRONT = 37.0
+BATT_RAISE = 4.2                   # над полом: под батареей вставки контейнера
+BELLY_BOTTOM = -55.0
+BATT_Z0 = BELLY_BOTTOM + SKIN + FIT + BATT_RAISE
+CONTAINER_HOLES = (100.0, 32.0)    # точки крепления будущего контейнера
+CONTAINER_X = -28.0
 CONTAINER_H = 0.0                  # высота контейнера: прибавится к высоте шасси
+TAIL_LUG_Z, TAIL_LUG_H, TAIL_LUG_L, TAIL_LUG_T = -33.0, 14.0, 11.0, 8.0
 
-# Лучи
+# Лучи: гладкое сечение, снизу съёмная крышка
 ARM_ANGLES = (45.0, 135.0, 225.0, 315.0)
 MOTOR_R = MOTOR_DIAG / 2
-ARM_ROOT_R = 66.0
-ARM_IN_W = ESC[1] + 2.0
-ARM_IN_H = ESC[2] + 3.0
-ARM_COVER_T = 2.0
-ARM_W = ARM_IN_W + 2 * WALL
-ARM_H = WALL + ARM_IN_H + ARM_COVER_T
-ARM_TOP_FILLET = 6.0
+ARM_ROOT_R = 56.0
+ARM_H = 20.0
+ARM_SPLIT_Z = -14.0                # плоскость разъёма луча и крышки
+ARM_WALL = 2.2
+ARM_N = 3.5
 MOTOR_X = MOTOR_R - ARM_ROOT_R
+ARM_SECTIONS = [(0, 20.5), (60, 20.5), (118, 20.5), (MOTOR_X, 16.5)]
+ARM_ROOT_L, ARM_ROOT_W = 34.0, 31.0   # плоская площадка под палубу
 ARM_TIP_R = 22.0
 CHANNEL_TIP_R = 19.0
-CHANNEL_X0 = 3.0
-COVER_X1 = MOTOR_X - 12.0
 PILLAR_D = 8.0
-PILLAR_Y = ARM_IN_W / 2 - 2.0
-DECK_BOLT_X = (8.0, 34.0)
-COVER_TIP_X = MOTOR_X - ARM_TIP_R - 16.0   # кронштейн датчика не задевает опору
-ARM_WIRE_X, ARM_WIRE_HOLE = 21.0, (12.0, 16.0)
+DECK_BOLTS = [(8.0, -11.0), (8.0, 11.0), (20.0, 0.0)]   # дальше нельзя: край палубы
+COVER_TIP_X = MOTOR_X - 36.0
+PILLAR_Y = 10.0
+COVER_PTS = [(8.0, -11.0), (8.0, 11.0), (COVER_TIP_X, -PILLAR_Y), (COVER_TIP_X, PILLAR_Y)]
+ARM_WIRE_X, ARM_WIRE_HOLE = 8.5, (9.0, 12.0)
+COLLAR_R, COLLAR_HW, COLLAR_HH = (62.0, 118.0), 26.0, 16.0   # гнездо луча на корпусе
 
 # Стойка мотора и опора
+POD_H = 12.0                       # винты идут рядом с корпусом, а не над ним
 POD_WALL = 3.0
+POD_TOP_R = 18.0
 POD_TOP_T = 4.0
 POD_RING_IN_R = 11.0
 POD_RING_T = 5.0
 POD_SCREW_R = 14.5                 # 4 вставки: 2 крепят стойку, 2 — опору (длинные винты)
 ARM_TOP_HOLE_R = 10.5              # доступ к винтам мотора снизу
-POD_MIN_H = 10.0
-LEG_D, LEG_WALL = 20.0, 3.0
+LEG_WALL = 2.6
 LEG_FLANGE_T = 4.0
-LEG_FOOT_D = 36.0
+LEG_FOOT_R = 9.0
 
 # Кронштейн MTF-02P
 FLOW_BRACKET_T = 2.0
 FLOW_WINDOW = (14.0, 10.0)   # окно под оптику и лидар (ИЗМЕРИТЬ)
 
 # Высота шасси: гимбал и будущий контейнер на 15 мм выше земли
-GROUND_Z = min(-(GIMBAL_SPACER + GIMBAL[2]), LOWER_Z - CONTAINER_H) - 15.0
+GROUND_Z = min(-(GIMBAL_SPACER + GIMBAL[2]), BELLY_BOTTOM - CONTAINER_H) - 15.0
 LEG_H = -GROUND_Z - ARM_H
 
 OUT_DIR = Path(__file__).parent / "out"
 MOTOR_XY = [(MOTOR_R * math.cos(math.radians(a)), MOTOR_R * math.sin(math.radians(a)))
             for a in ARM_ANGLES]
+
+
+# ---------------------------------------------------------------------------
+# Гладкие поверхности
+# ---------------------------------------------------------------------------
+def profile(spec):
+    """Функция x -> (полуширина, вверх, вниз, z центра) с учётом скругления концов."""
+    a = np.array(sorted(spec["sections"]), float)
+    curves = [PchipInterpolator(a[:, 0], a[:, k]) for k in range(1, 5)]
+    xm = (spec["front"] + spec["rear"]) / 2
+    half = (spec["front"] - spec["rear"]) / 2
+
+    def at(x):
+        u = (x - xm) / half
+        p = spec["end_p"][0] if u > 0 else spec["end_p"][1]
+        e = max(0.0, 1 - abs(u) ** p) ** (1 / p)
+        hw, up, dn, c = (float(f(x)) for f in curves)
+        return hw * e, up * e, dn * e, c
+    return at
+
+
+def ring(hw, up, dn, c, n, count):
+    """Точки сечения-суперэллипса, равномерно по длине контура."""
+    a = np.linspace(-np.pi / 2, 1.5 * np.pi, 1441)
+    k = (np.abs(np.cos(a)) ** n + np.abs(np.sin(a)) ** n) ** (-1 / n)
+    y = hw * np.cos(a) * k
+    z = np.where(np.sin(a) >= 0, up, dn) * np.sin(a) * k
+    d = np.r_[0, np.cumsum(np.hypot(np.diff(y), np.diff(z)))]
+    q = np.arange(count) / count * d[-1]
+    return np.c_[np.interp(q, d, y), c + np.interp(q, d, z)]
+
+
+def surface_solid(pts):
+    """Тело по сетке точек [вокруг][вдоль][xyz]; торцы — плоскости x = const."""
+    nu, nv, _ = pts.shape
+    arr = TColgp_Array2OfPnt(1, nu, 1, nv)
+    for i in range(nu):
+        for j in range(nv):
+            arr.SetValue(i + 1, j + 1, gp_Pnt(*map(float, pts[i, j])))
+    api = GeomAPI_PointsToBSplineSurface()
+    api.Interpolate(arr, True)
+    side = cq.Face(BRepBuilderAPI_MakeFace(api.Surface(), 1e-6).Face())
+    caps = []
+    for e in side.Edges():
+        bb = e.BoundingBox()
+        if bb.xlen < 0.01:
+            pln = gp_Pln(gp_Pnt(bb.center.x, 0, 0), gp_Dir(1, 0, 0))
+            wire = cq.Wire.assembleEdges([e])
+            caps.append(cq.Face(BRepBuilderAPI_MakeFace(pln, wire.wrapped, True).Face()))
+    solid = cq.Solid.makeSolid(cq.Shell.makeShell([side] + caps)).fix()
+    return cq.Workplane().add(solid)
+
+
+def egg(spec, inset=0.0, along=54, around=44):
+    """Замкнутое обтекаемое тело, стенка смещена внутрь на inset."""
+    if inset > 3:      # большое смещение: уменьшаем сечения, иначе поверхность перекрутится
+        spec = dict(spec, front=spec["front"] - inset, rear=spec["rear"] + inset,
+                    sections=[(x, hw - inset, up - inset, dn - inset, c)
+                              for x, hw, up, dn, c in spec["sections"]])
+        inset = 0.0
+    at = profile(spec)
+    t = np.linspace(0, np.pi, 4001)[1:-1]
+    x = (spec["front"] + spec["rear"]) / 2 + (spec["front"] - spec["rear"]) / 2 * np.cos(t)
+    prof = np.array([at(v) for v in x])
+    r = prof[:, 0] + prof[:, 2]
+    d = np.r_[0, np.cumsum(np.hypot(np.diff(x), np.diff(r)))]
+    e = 1.2 + 1.5 * inset          # маленькие плоские торцы на носу и хвосте
+    s = np.r_[e, e + 2.5, np.linspace(0, d[-1], along + 1)[2:-2], d[-1] - e - 2.5, d[-1] - e]
+    xs = np.interp(s, d, x)
+    pts = np.zeros((around, len(xs), 3))
+    for j, v in enumerate(xs):
+        pts[:, j, 0] = v
+        pts[:, j, 1:] = ring(*at(v), spec["n"], around)
+    if inset:
+        nrm = np.cross(np.roll(pts, -1, 0) - np.roll(pts, 1, 0), np.gradient(pts, axis=1))
+        nrm /= np.linalg.norm(nrm, axis=2, keepdims=True)
+        sign = np.sign((nrm * (pts - pts.mean(0, keepdims=True))).sum())
+        pts = pts - sign * nrm * inset
+        pts[:, 0, 0] = pts[:, 0, 0].min()
+        pts[:, -1, 0] = pts[:, -1, 0].max()
+    return surface_solid(pts)
+
+
+def tube(sections, zc, hh, n, inset=0.0, x0=None, x1=None):
+    """Труба переменной ширины вдоль X (луч)."""
+    a = np.array(sections, float)
+    f = PchipInterpolator(a[:, 0], a[:, 1], extrapolate=True)
+    xs = np.linspace(a[0, 0] if x0 is None else x0, a[-1, 0] if x1 is None else x1, 16)
+    pts = np.zeros((40, len(xs), 3))
+    for j, v in enumerate(xs):
+        pts[:, j, 0] = v
+        pts[:, j, 1:] = ring(float(f(v)) - inset, hh - inset, hh - inset, zc, n, 40)
+    return surface_solid(pts)
+
+
+_cache = {}
+
+
+def hull(inset=0.0):
+    """Фюзеляж + брюхо, смещённые внутрь на inset."""
+    if inset not in _cache:
+        _cache[inset] = egg(FUSELAGE, inset).union(egg(BELLY, inset))
+    return _cache[inset]
+
+
+def outer_skin():
+    """Внешняя форма корпуса вместе с гнёздами лучей."""
+    if "skin" not in _cache:
+        r0, r1 = COLLAR_R
+        s = hull()
+        spec = dict(front=r1, rear=r0 - 40, end_p=(3.2, 3.0), n=3.0,
+                    sections=[(r0 - 40, COLLAR_HW, COLLAR_HH, COLLAR_HH, -ARM_H / 2),
+                              (r1, COLLAR_HW, COLLAR_HH, COLLAR_HH, -ARM_H / 2)])
+        collar = egg(spec, along=26, around=32).intersect(zbox(r0, 300, -99, 99, -99, 99))
+        for a in ARM_ANGLES:
+            s = s.union(collar.rotate((0, 0, 0), (0, 0, 1), a))
+        _cache["skin"] = s
+    return _cache["skin"]
 
 
 # ---------------------------------------------------------------------------
@@ -247,73 +374,80 @@ def polar_pts(center, r, angles):
             for a in angles]
 
 
-def _loft(sections):
-    sk = [s.moved(cq.Location(cq.Vector(0, 0, x))) for x, s in sections]
-    return cq.Workplane("YZ").placeSketch(*sk).loft()
+def rounded_cut(x0, x1, w, r, z0, z1):
+    return zbox(x0, x1, -w / 2, w / 2, z0, z1).edges("|Z").fillet(r)
 
 
-def upper_loft(inset=0.0):
-    """Верхняя половина корпуса (обтекатель + палуба), смещённая внутрь на inset."""
-    secs = []
-    n = len(UPPER_STATIONS)
-    for i, (x, hw, zt) in enumerate(UPPER_STATIONS):
-        if i == 0:
-            x += inset
-        elif i == n - 1:
-            x -= inset
-        zb = -1.0 - inset          # без совпадающих граней при вычитании
-        top = zt - inset
-        w = hw - inset
-        r = max(1.0, min(R_TOP - inset, (top - zb) * 0.8, w - 1.0))
-        s = (cq.Sketch().push([(0, (top + zb) / 2)]).rect(2 * w, top - zb).reset()
-             .vertices(">Y").fillet(r))
-        secs.append((x, s))
-    return _loft(secs)
+def ycyl(x, y0, y1, z, d):
+    """Цилиндр вдоль Y."""
+    return cq.Workplane().add(cq.Solid.makeCylinder(
+        d / 2, abs(y1 - y0), cq.Vector(x, y0, z), cq.Vector(0, 1 if y1 > y0 else -1, 0)))
 
 
-def lower_loft(inset=0.0):
-    """Нижняя половина корпуса, смещённая внутрь на inset."""
-    secs = []
-    n = len(LOWER_STATIONS)
-    for i, (x, hw, zb) in enumerate(LOWER_STATIONS):
-        if i == 0:
-            x += inset
-        elif i == n - 1:
-            x -= inset
-        # Строится вверх, затем поворачивается вниз
-        bot = -1.0 - inset
-        top = -zb - inset
-        w = hw - inset
-        r = max(1.0, min(R_BOTTOM - inset, (top - bot) * 0.8, w - 1.0))
-        s = (cq.Sketch().push([(0, (top + bot) / 2)]).rect(2 * w, top - bot).reset()
-             .vertices(">Y").fillet(r))
-        secs.append((x, s))
-    body = _loft(secs).faces(">X").edges().fillet(max(1.0, LOWER_FRONT_R - inset))
-    return body.rotate((0, 0, 0), (1, 0, 0), 180)  # симметрично по Y
+def half_width(shape, x, z):
+    line = zbox(x - 0.2, x + 0.2, 0, 300, z - 0.2, z + 0.2)
+    return shape.intersect(line).val().BoundingBox().ymax
 
 
-def probe_z_top(solid, x, y):
-    """Верхняя точка тела над точкой (x, y)."""
-    return solid.intersect(cyls([(x, y)], 1.0, -100, 300)).val().BoundingBox().zmax
+def z_top(shape, x, y):
+    return shape.intersect(cyls([(x, y)], 0.6, 0, 300)).val().BoundingBox().zmax
 
 
-def probe_half_width(solid, x, z):
-    return solid.intersect(zbox(x - 0.5, x + 0.5, -300, 300, z - 0.5, z + 0.5)).val().BoundingBox().ymax
+def arms_clearance():
+    """Место под лучи с зазором."""
+    if "arms" not in _cache:
+        one = tube(ARM_SECTIONS, -ARM_H / 2, ARM_H / 2, ARM_N, -FIT, x0=-1.0)
+        one = one.union(zbox(-1, ARM_ROOT_L + 0.5, -ARM_ROOT_W / 2 - FIT, ARM_ROOT_W / 2 + FIT,
+                             -ARM_H / 2, 0.0))
+        s = None
+        for a in ARM_ANGLES:
+            p = place_on_arm(one, a)
+            s = p if s is None else s.union(p)
+        _cache["arms"] = s
+    return _cache["arms"]
 
 
 # ---------------------------------------------------------------------------
 # Палуба
 # ---------------------------------------------------------------------------
+def deck_plate():
+    """Плита по контуру фюзеляжа с зазором до обтекателя, борта вертикальные."""
+    at = profile(FUSELAGE)
+
+    def edge(x):
+        ys = []
+        for z in (0.0, DECK_T):
+            hw, up, dn, c = at(x)
+            t = abs(z - c) / (up if z > c else dn)
+            ys.append(hw * (1 - t ** FUSELAGE["n"]) ** (1 / FUSELAGE["n"]))
+        return min(ys)
+
+    pts = []
+    for x in np.linspace(*DECK_X, 15):
+        slope = (edge(x + 0.5) - edge(x - 0.5))
+        pts.append((float(x), edge(x) - (SKIN + FIT) * math.hypot(1, slope)))
+    return (cq.Workplane("XY").moveTo(pts[0][0], 0).lineTo(*pts[0])
+            .spline(pts[1:], includeCurrent=True).lineTo(pts[-1][0], 0).close()
+            .extrude(DECK_T).union(
+                cq.Workplane("XY").moveTo(pts[0][0], 0).lineTo(pts[0][0], -pts[0][1])
+                .spline([(x, -y) for x, y in pts[1:]], includeCurrent=True)
+                .lineTo(pts[-1][0], 0).close().extrude(DECK_T)).clean())
+
+
 def make_deck():
-    deck = upper_loft().intersect(slab(0, DECK_T))
+    deck = deck_plate()
     top = DECK_T
 
-    rim = (upper_loft(WALL + FIT).cut(upper_loft(WALL + FIT + RIM_T))
-           .intersect(slab(top, top + RIM_H)))
-    deck = deck.union(rim)
-
-    deck = deck.union(cyls(CANOPY_SCREWS, BOSS_D, top, INSERT_H + 1))
-    deck = deck.cut(cyls(CANOPY_SCREWS, INSERT_D, top + 1, INSERT_H))
+    # Ушки по бортам: винты обтекателя входят сбоку
+    zone = hull(SKIN + FIT)
+    for x in CANOPY_SCREW_X:
+        for s in (-1, 1):
+            # наружная грань плоская и нигде не выходит за внутреннюю стенку обтекателя
+            yw = min(half_width(zone, x + dx, z) for dx in (-TAB_L / 2, TAB_L / 2)
+                     for z in (DECK_T, CANOPY_SCREW_Z + 4.5))
+            y0, y1 = sorted((s * (yw - TAB_T), s * yw))
+            deck = deck.union(zbox(x - TAB_L / 2, x + TAB_L / 2, y0, y1, 1.0, CANOPY_SCREW_Z + 4.5))
+            deck = deck.cut(ycyl(x, s * (yw + 2), s * (yw - INSERT_H - 1), CANOPY_SCREW_Z, INSERT_D))
 
     damper = square_pts(PIXHAWK_POS, *DAMPER_HOLES)
     deck = deck.union(cyls(damper, BOSS_D - 2, top, DAMPER_BOSS_H))
@@ -323,32 +457,28 @@ def make_deck():
     deck = deck.union(cyls(opi, 6.0, top, OPI_STANDOFF_H))
     deck = deck.cut(cyls(opi, 2.2, 0, top + OPI_STANDOFF_H))
 
+    # Крепление гимбала снизу, над ним плата питания
+    gimbal = square_pts((GIMBAL_X, 0), *GIMBAL_HOLES)
+    deck = deck.union(cyls(gimbal, BOSS_D - 2, top, 2.0))
+    deck = deck.cut(cyls(gimbal, INSERT_D, 0, INSERT_H))
+    deck = deck.cut(cyls([(GIMBAL_X + 14, 0)], GIMBAL_CABLE_D, 0, top))
     pdb = square_pts(PDB_POS, PDB_HOLES, PDB_HOLES)
     deck = deck.union(cyls(pdb, 7.0, top, PDB_STANDOFF_H))
     deck = deck.cut(cyls(pdb, INSERT_D, top + PDB_STANDOFF_H - INSERT_H, INSERT_H))
 
-    deck = deck.union(rect_ring(RX_POS, (RX[0] + 2 * FIT, RX[1] + 2 * FIT), 1.6, top, 4.0))
-    deck = deck.union(rect_ring(PM_POS, (PM[0] + 2 * FIT, PM[1] + 2 * FIT), 1.6, top, 4.0))
+    for pos, size in ((RX_POS, RX), (PM_POS, PM)):
+        deck = deck.union(rect_ring(pos, (size[0] + 2 * FIT, size[1] + 2 * FIT), 1.6, top, 3.0))
 
-    gimbal = square_pts((GIMBAL_X, 0), *GIMBAL_HOLES)
-    deck = deck.union(cyls(gimbal, BOSS_D - 2, top, 3.0))
-    deck = deck.cut(cyls(gimbal, INSERT_D, 0, INSERT_H))
-    deck = deck.cut(cyls([(GIMBAL_X, 0)], GIMBAL_CABLE_D, 0, top))
-
-    deck = deck.cut(
-        cq.Workplane("XY").center(*BATT_SLOT_POS).slot2D(BATT_SLOT[1], BATT_SLOT[0], angle=90)
-        .extrude(top))
-
-    # Нижний корпус: винты снизу во вставки палубы
-    deck = deck.cut(cyls(LOWER_SCREWS, INSERT_D, 0, top))
+    # Провод батареи: вырез у хвоста, разъём доступен через люк
+    deck = deck.cut(zbox(DECK_X[0] - 1, DECK_X[0] + CABLE_NOTCH[0],
+                         -CABLE_NOTCH[1] / 2, CABLE_NOTCH[1] / 2, -1, top + 1))
+    deck = deck.cut(cyls(LOWER_SCREWS + CHIN_SCREWS, INSERT_D, 0, top))
 
     for a in ARM_ANGLES:
-        bolts = [arm_point(a, x, y) for x in DECK_BOLT_X for y in (-PILLAR_Y, PILLAR_Y)]
-        deck = deck.cut(cyls(bolts, M3_CLEAR, 0, top))
+        deck = deck.cut(cyls([arm_point(a, x, y) for x, y in DECK_BOLTS], M3_CLEAR, 0, top))
         wx, wy = arm_point(a, ARM_WIRE_X)
-        deck = deck.cut(
-            cq.Workplane("XY").rect(*ARM_WIRE_HOLE).extrude(top)
-            .rotate((0, 0, 0), (0, 0, 1), a).translate((wx, wy, 0)))
+        deck = deck.cut(cq.Workplane("XY").rect(*ARM_WIRE_HOLE).extrude(top + 5)
+                        .rotate((0, 0, 0), (0, 0, 1), a).translate((wx, wy, 0)))
     return deck
 
 
@@ -356,198 +486,231 @@ def make_deck():
 # Обтекатель
 # ---------------------------------------------------------------------------
 def make_canopy():
-    """Обтекатель в координатах корпуса (стоит на палубе, z от DECK_T)."""
-    outer = upper_loft()
-    canopy = outer.cut(upper_loft(WALL)).intersect(slab(DECK_T, 300))
+    skin, inner = outer_skin(), hull(SKIN)
+    zone = slab(0, 300).union(zbox(X_NOSE, 500, -300, 300, -300, 1))
+    canopy = skin.cut(inner)
 
-    # Колонны под винты
-    col_z0 = DECK_T + INSERT_H + 1
-    canopy = canopy.union(cyls(CANOPY_SCREWS, BOSS_D, col_z0, 300).intersect(outer))
-    canopy = canopy.cut(cyls(CANOPY_SCREWS, M3_CLEAR, 0, 300))
-    for p in CANOPY_SCREWS:
-        canopy = canopy.cut(cyls([p], M3_HEAD_D, probe_z_top(outer, *p) - 3.0, 50))
+    # Площадка стойки GPS
+    gz = z_top(skin, *GPS_HOLDER_POS)
+    pad = (cq.Workplane("XY").workplane(offset=gz - 7).center(*GPS_HOLDER_POS)
+           .circle(GPS_PAD_D / 2 + 5).workplane(offset=8.5).circle(GPS_PAD_D / 2).loft())
+    canopy = canopy.union(pad)
+    canopy = canopy.intersect(zone)
 
-    # Площадка стойки GPS: плоская, выступает над поверхностью
-    gz = probe_z_top(outer, *GPS_HOLDER_POS)
-    canopy = canopy.union(cyls([GPS_HOLDER_POS], GPS_PAD_D, gz - 8, 10))
-    canopy = canopy.cut(cyls(square_pts(GPS_HOLDER_POS, *GPS_HOLDER_HOLES), M3_CLEAR, gz - 8, 20))
+    # Стык половин: внутренний фланец с винтами вдоль X
+    band = (inner.cut(hull(SKIN + JOINT_W))
+            .intersect(zbox(X_JOINT - JOINT_T, X_JOINT + JOINT_T, -200, 200, JOINT_Z, 200)))
+    canopy = canopy.union(band)
+    hw, up, _, c = profile(FUSELAGE)(X_JOINT)
+    off = SKIN + JOINT_W / 2 + 0.5
+    n = FUSELAGE["n"]
+    for deg in JOINT_ANGLES:
+        ca, sa = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        k = (abs(ca) ** n + sa ** n) ** (-1 / n)
+        canopy = canopy.cut(cq.Workplane("YZ").workplane(offset=X_JOINT - 10)
+                            .center((hw - off) * ca * k, c + (up - off) * sa * k)
+                            .circle(M3_CLEAR / 2).extrude(20))
+
+    canopy = canopy.cut(cyls(square_pts(GPS_HOLDER_POS, *GPS_HOLDER_HOLES), M3_CLEAR, gz - 12, 30))
     gx, gy = GPS_HOLDER_POS
-    canopy = canopy.cut(cyls([(gx - GPS_PAD_D / 2 + GPS_CABLE_D / 2 + 3, gy)], GPS_CABLE_D,
-                             gz - 8, 20))
+    canopy = canopy.cut(cyls([(gx - 17, gy)], GPS_CABLE_D, gz - 12, 30))
+    canopy = canopy.cut(cyls([SAFETY_POS], SAFETY_D, 25, 300))
 
-    # Кнопка safety
-    canopy = canopy.cut(cyls([SAFETY_POS], SAFETY_D, DECK_T + 20, 300))
+    # Винты по бортам
+    for x in CANOPY_SCREW_X:
+        yo = half_width(skin, x, CANOPY_SCREW_Z)
+        for s in (-1, 1):
+            canopy = canopy.cut(ycyl(x, s * (yo - 8), s * (yo + 5), CANOPY_SCREW_Z, M3_CLEAR))
+            canopy = canopy.cut(ycyl(x, s * (yo - 0.8), s * (yo + 5), CANOPY_SCREW_Z, M3_HEAD_D))
 
-    # Вентиляция в бортах, снаружи козырьки, открытые вниз
-    x0, x1 = VENT_X
-    z0, z1 = VENT_Z
-    pitch = (x1 - x0) / VENT_N
-    hood_outer = upper_loft(-HOOD_GAP - HOOD_T)
-    hood_air = upper_loft(-HOOD_GAP)
+    # Жабры: щель поднимается внутрь под 25 градусов, вода стекает наружу
+    for z in GILL_Z:
+        for s in (-1, 1):
+            yo = half_width(skin, GILL_X, z)
+            slot = (cq.Workplane("XY").box(GILL_L, 30, GILL_W).edges("|Y").fillet(GILL_W / 2 - 0.05)
+                    .rotate((0, 0, 0), (1, 0, 0), -25 * s).translate((GILL_X, s * (yo - 1), z)))
+            canopy = canopy.cut(slot)
+
+    # «Глаза»: неглубокие ниши под наклейку или светодиод
+    shallow = skin.cut(hull(EYE_DEPTH))
+    niche = (cq.Workplane("XY").center(INTAKE_X, 0).slot2D(INTAKE_W, INTAKE_L, angle=90).extrude(200))
+    canopy = canopy.cut(niche.intersect(shallow))
     for s in (-1, 1):
-        ys = (0, 300) if s > 0 else (-300, 0)
-        for i in range(VENT_N):
-            xc = x0 + (i + 0.5) * pitch
-            canopy = canopy.cut(zbox(xc - VENT_W / 2, xc + VENT_W / 2, *ys, z0, z1)
-                                .intersect(outer).cut(upper_loft(WALL)))
-        region = zbox(x0 - 3 - HOOD_T, x1 + 3 + HOOD_T, *ys, z0 - 4, z1 + 4)
-        hood = hood_outer.intersect(region).cut(outer)
-        air = hood_air.intersect(zbox(x0 - 3, x1 + 3, *ys, z0 - 5, z1 + 2)).cut(outer)
-        canopy = canopy.union(hood.cut(air))
-    return canopy
+        eye = (cq.Workplane("XZ").ellipse(EYE_SIZE[0] / 2, EYE_SIZE[1] / 2).extrude(40, both=True)
+               .rotate((0, 0, 0), (0, 0, 1), -s * 48).translate((EYE_X, s * 38, EYE_Z)))
+        eye = eye.intersect(zbox(0, 300, 5 if s > 0 else -300, 300 if s > 0 else -5, -99, 99))
+        canopy = canopy.cut(eye.intersect(shallow))
+
+    canopy = canopy.cut(arms_clearance())
+    front = canopy.intersect(zbox(X_JOINT, 500, -300, 300, -300, 300))
+    rear = canopy.intersect(zbox(-500, X_JOINT, -300, 300, -300, 300))
+    return front, rear
 
 
 # ---------------------------------------------------------------------------
 # Нижний корпус и хвостовой люк
 # ---------------------------------------------------------------------------
-def arm_clearance():
-    cut = None
-    for a in ARM_ANGLES:
-        box = (cq.Workplane("XY")
-               .box(MOTOR_R - ARM_ROOT_R + 2, ARM_W + 2 * FIT, ARM_H + FIT + 2,
-                    centered=(False, True, False))
-               .translate((ARM_ROOT_R - 1, 0, -ARM_H - FIT))
-               .rotate((0, 0, 0), (0, 0, 1), a))
-        cut = box if cut is None else cut.union(box)
-    return cut
+def main_solid(shape):
+    """Самое большое тело: отбрасывает крошки после вычитаний."""
+    return cq.Workplane().add(max(shape.solids().vals(), key=lambda v: v.Volume()))
 
 
-def lower_shell_raw():
-    return lower_loft().cut(lower_loft(WALL)).intersect(slab(-300, 0))
+def wedge(x0):
+    """Клин впереди передних лучей: x > x0 и x - |y| > 25."""
+    pts = [(x0, 0), (x0, x0 - 25), (300, 275), (300, -275), (x0, 25 - x0)]
+    return cq.Workplane("XY").workplane(offset=-100).polyline(pts).close().extrude(200)
 
 
-def make_lower_shell():
-    outer = lower_loft()
-    shell = lower_shell_raw().intersect(zbox(X_TAIL, 500, -300, 300, -300, 0))
+def make_lower():
+    skin, inner = outer_skin(), hull(SKIN)
+    zone = zbox(X_TAIL, X_NOSE, -300, 300, -300, 0)
+    shell = skin.cut(inner).intersect(zone)
+    body = skin.intersect(zone)
 
-    # Проушины под винты в палубу
-    shell = shell.union(cyls(LOWER_SCREWS, 10.0, -8.0, 8.0).intersect(outer))
-    shell = shell.cut(cyls(LOWER_SCREWS, M3_CLEAR, -8.0, 8.0))
+    # Колонны под винты в палубу: головка утоплена снизу
+    screws = LOWER_SCREWS + CHIN_SCREWS
+    shell = shell.union(cyls(screws, 10.0, -90, 90).intersect(body))
+    shell = shell.cut(cyls(screws, M3_CLEAR, -90, 91))
+    shell = shell.cut(cyls(screws, M3_HEAD_D, -90, 82))
 
-    # Направляющие батареи
-    floor_z = LOWER_Z + WALL
+    # Ложе батареи: две полозья, боковые направляющие, упор спереди
+    y_out = BATTERY[1] / 2 + FIT + 0.4
     for s in (-1, 1):
-        y = s * (BATTERY[1] / 2 + FIT + 1.0)
-        rail = zbox(X_TAIL + SLEEVE_L + 1, BATT_FRONT, y - 1.0, y + 1.0, LOWER_Z, floor_z + RAIL_H)
-        shell = shell.union(rail.intersect(outer))
+        a, b = sorted((s * 5.0, s * 7.5))
+        shell = shell.union(zbox(X_TAIL + 1, BATT_FRONT, a, b, -90, BATT_Z0).intersect(body))
+        a, b = sorted((s * y_out, s * (y_out + 2.0)))
+        shell = shell.union(zbox(X_TAIL + 1, BATT_FRONT, a, b, -90, BATT_Z0 + 10).intersect(body))
+    shell = shell.union(zbox(BATT_FRONT + 0.5, BATT_FRONT + 3, -14, 14, -90, BATT_Z0 + 16)
+                        .intersect(body))
 
-    # Точки крепления сбрасываемого контейнера: вставки снизу
+    # Вставки под сбрасываемый контейнер
     cont = square_pts((CONTAINER_X, 0), *CONTAINER_HOLES)
-    shell = shell.union(cyls(cont, BOSS_D, LOWER_Z, WALL + 5.0).intersect(outer))
-    shell = shell.cut(cyls(cont, INSERT_D, LOWER_Z, INSERT_H))
+    shell = shell.union(cyls(cont, BOSS_D, -90, 90 + BATT_Z0 - 0.4).intersect(body))
+    shell = shell.cut(cyls(cont, INSERT_D, -90, 90 + BATT_Z0 - 1.2))
 
-    # Отверстия под винты хвостового люка
-    xs = X_TAIL + SLEEVE_L / 2
-    shell = shell.cut(
-        cq.Workplane("XZ").center(xs, TAIL_SCREW_Z).circle(M3_CLEAR / 2).extrude(300, both=True))
+    # Вырез гимбала
+    lx, ly = GIMBAL_OPENING
+    shell = shell.cut(rounded_cut(GIMBAL_X - lx / 2, GIMBAL_X + lx / 2, ly, 4.0, -90, 1))
+    shell = shell.cut(arms_clearance())
 
-    return shell.cut(arm_clearance())
+    # Подбородок вокруг гимбала — отдельная деталь, стык проходит под передними лучами
+    front = wedge(X_CHIN)
+    chin = shell.intersect(front)
+    shell = shell.cut(front)
 
-
-def make_tail_cap():
-    outer = lower_loft()
-    cap = lower_shell_raw().intersect(zbox(-500, X_TAIL, -300, 300, -300, 0))
-    # Юбка внутрь нижнего корпуса по бортам (снизу нет, чтобы батарея проходила)
-    sleeve = (lower_loft(WALL + FIT).cut(lower_loft(WALL + FIT + 1.6))
-              .intersect(zbox(X_TAIL - 1, X_TAIL + SLEEVE_L, -300, 300,
-                              LOWER_Z + WALL + RAIL_H + 2, -1.0)))
-    cap = cap.union(sleeve)
-    # Бобышки под винты сбоку
-    xs = X_TAIL + SLEEVE_L / 2
-    yw = probe_half_width(lower_loft(WALL + FIT), xs, TAIL_SCREW_Z)
+    # Хвостовой люк: два выступа входят внутрь, винты M3 с бортов.
+    # Борта позади задних лучей отданы люку, чтобы у корпуса не было тонких зубцов.
+    ears = (wedge(X_CHIN).rotate((0, 0, 0), (0, 0, 1), 180)
+            .intersect(slab(-ARM_H - 1, 1)).cut(zbox(-300, 0, -47, 47, -99, 99)))
+    shell = shell.cut(ears)
+    cap = skin.cut(inner).intersect(zbox(-500, X_TAIL, -300, 300, -300, 0).union(ears.intersect(slab(-99, 0))))
+    fitz = hull(SKIN + FIT)
+    lug = fitz.cut(hull(SKIN + FIT + TAIL_LUG_T)).intersect(
+        zbox(X_TAIL - 6, X_TAIL + TAIL_LUG_L, -300, 300,
+             TAIL_LUG_Z - TAIL_LUG_H / 2, TAIL_LUG_Z + TAIL_LUG_H / 2))
+    root = inner.cut(hull(SKIN + FIT + TAIL_LUG_T)).intersect(
+        zbox(X_TAIL - 6, X_TAIL, -300, 300,
+             TAIL_LUG_Z - TAIL_LUG_H / 2, TAIL_LUG_Z + TAIL_LUG_H / 2))
+    cap = cap.union(lug).union(root)
+    xs = X_TAIL + TAIL_LUG_L / 2
+    yw = half_width(fitz, xs, TAIL_LUG_Z)
     for s in (-1, 1):
-        start = cq.Vector(xs, s * yw, TAIL_SCREW_Z)
-        inward = cq.Vector(0, -s, 0)
-        cap = cap.union(cq.Workplane().add(cq.Solid.makeCylinder(4.5, 7.0, start, inward)))
-        cap = cap.cut(cq.Workplane().add(cq.Solid.makeCylinder(INSERT_D / 2, INSERT_H, start, inward)))
-    cap = cap.intersect(outer)
-    # Зазор FIT до стенок нижнего корпуса
-    wall_zone = lower_loft().cut(lower_loft(WALL + FIT)).intersect(zbox(X_TAIL, 500, -300, 300, -300, 0))
-    return cap.cut(wall_zone).cut(arm_clearance())
+        cap = cap.cut(ycyl(xs, s * (yw + 2), s * (yw - INSERT_H - 1), TAIL_LUG_Z, INSERT_D))
+        shell = shell.cut(ycyl(xs, s * (yw - 1), s * (yw + 20), TAIL_LUG_Z, M3_CLEAR))
+    # Слив воды в нижней точке хвоста
+    cap = cap.cut(cyls([(X_TAIL - 8, 0)], 5.0, -90, 60))
+    return tuple(main_solid(p) for p in (shell, chin, cap.cut(arms_clearance())))
 
 
 # ---------------------------------------------------------------------------
 # Луч, крышка луча, стойка мотора, опора
 # ---------------------------------------------------------------------------
+def arm_outer():
+    a = tube(ARM_SECTIONS, -ARM_H / 2, ARM_H / 2, ARM_N)
+    return a.union(zbox(0, ARM_ROOT_L, -ARM_ROOT_W / 2, ARM_ROOT_W / 2, -ARM_H / 2, 0))
+
+
+def arm_inner(extra=0.0):
+    return tube(ARM_SECTIONS, -ARM_H / 2, ARM_H / 2, ARM_N, ARM_WALL + extra, x0=2.5)
+
+
+def tip_disc(r, z0, z1):
+    return cyls([(MOTOR_X, 0)], 2 * r, z0, z1 - z0)
+
+
 def make_arm():
-    """Луч в своих координатах: x от корня, верх z = 0. Печатать верхом вниз."""
-    arm = (cq.Workplane("XY").box(MOTOR_X, ARM_W, ARM_H, centered=(False, True, False))
-           .translate((0, 0, -ARM_H)).edges("|X and >Z").fillet(ARM_TOP_FILLET))
-    arm = arm.union(cyls([(MOTOR_X, 0)], 2 * ARM_TIP_R, -ARM_H, ARM_H))
+    """Луч в своих координатах: x от корня, верх z = 0. Печатать разъёмом вниз."""
+    tip = tip_disc(ARM_TIP_R, -ARM_H, 0).faces(">Z").edges().fillet(1.0)
+    arm = arm_outer().intersect(slab(ARM_SPLIT_Z, 0)).union(tip)
+    arm = arm.cut(arm_inner())
+    arm = arm.cut(tip_disc(CHANNEL_TIP_R, -ARM_H, -WALL))
+    pts = DECK_BOLTS + COVER_PTS[2:]
+    z0 = ARM_SPLIT_Z
+    arm = arm.union(cyls(pts, PILLAR_D, z0, -z0 - 0.8).intersect(arm_outer()))
+    arm = arm.cut(cyls(DECK_BOLTS, INSERT_D, -INSERT_H, INSERT_H))
+    arm = arm.cut(cyls(COVER_PTS, INSERT_D, z0, INSERT_H))
+    arm = arm.cut(cq.Workplane("XY").center(ARM_WIRE_X, 0).rect(*ARM_WIRE_HOLE).extrude(-6))
 
-    # Канал под ESC, снизу открыт
-    ch = (cq.Workplane("XY").box(MOTOR_X - CHANNEL_X0, ARM_IN_W, ARM_H - WALL,
-                                 centered=(False, True, False))
-          .translate((CHANNEL_X0, 0, -ARM_H)))
-    ch = ch.union(cyls([(MOTOR_X, 0)], 2 * CHANNEL_TIP_R, -ARM_H, ARM_H - WALL))
-    arm = arm.cut(ch)
-    # Фальц под крышку
-    arm = arm.cut(zbox(CHANNEL_X0, COVER_X1, -(ARM_IN_W + 2.4) / 2, (ARM_IN_W + 2.4) / 2,
-                       -ARM_H, -ARM_H + ARM_COVER_T))
-
-    # Стойки: сверху вставки под болты палубы, снизу под крышку луча
-    pillar_z0 = -ARM_H + ARM_COVER_T
-    deck_pts = [(x, y) for x in DECK_BOLT_X for y in (-PILLAR_Y, PILLAR_Y)]
-    tip_pts = [(COVER_TIP_X, y) for y in (-PILLAR_Y, PILLAR_Y)]
-    arm = arm.union(cyls(deck_pts + tip_pts, PILLAR_D, pillar_z0, -pillar_z0))
-    arm = arm.cut(cyls(deck_pts, INSERT_D, -INSERT_H, INSERT_H))
-    arm = arm.cut(cyls(deck_pts + tip_pts, INSERT_D, pillar_z0, INSERT_H))
-
-    arm = arm.cut(cq.Workplane("XY").center(ARM_WIRE_X, 0).rect(*ARM_WIRE_HOLE)
-                  .extrude(-WALL - 0.1))
-
-    # Под стойкой мотора: окно доступа к винтам мотора и 4 отверстия под винты стойки
-    arm = arm.cut(cyls([(MOTOR_X, 0)], 2 * ARM_TOP_HOLE_R, -WALL - 0.1, WALL + 0.2))
+    arm = arm.cut(tip_disc(ARM_TOP_HOLE_R, -WALL - 0.1, 0.1))
     pod = polar_pts((MOTOR_X, 0), POD_SCREW_R, (45, 135, 225, 315))
-    arm = arm.cut(cyls(pod, M3_CLEAR, -WALL - 0.1, WALL + 0.2))
-    return arm
+    return arm.cut(cyls(pod, M3_CLEAR, -WALL - 0.1, WALL + 0.2))
 
 
 def make_arm_cover():
-    """Крышка канала луча. Координаты луча, низ z = 0."""
-    w = ARM_IN_W + 2.4 - 2 * FIT
-    cover = zbox(CHANNEL_X0 + FIT, COVER_X1 - FIT, -w / 2, w / 2, 0, ARM_COVER_T)
-    cover = cover.cut(cyls([(MOTOR_X, 0)], 2 * ARM_TIP_R + 2 * FIT, 0, ARM_COVER_T))
-    pts = [(x, y) for x in (*DECK_BOLT_X, COVER_TIP_X) for y in (-PILLAR_Y, PILLAR_Y)]
-    cover = cover.cut(cyls(pts, M3_CLEAR, 0, ARM_COVER_T))
-    esc_x0 = DECK_BOLT_X[1] + PILLAR_D / 2 + 4
-    esc_x1 = COVER_TIP_X - PILLAR_D / 2 - 4
-    n = int((esc_x1 - esc_x0) // 8)
-    slots = [(esc_x0 + 4 + i * 8, 0) for i in range(n)]
-    cover = cover.cut(cq.Workplane("XY").pushPoints(slots)
-                      .slot2D(ARM_IN_W - 10, 3.0, angle=90).extrude(ARM_COVER_T))
-    # Кабель датчика потока (если он на этом луче)
-    cover = cover.cut(cyls([(COVER_TIP_X - 12, 0)], 6.0, 0, ARM_COVER_T))
-    return cover
+    """Нижняя крышка луча. Координаты луча (z от -ARM_H). Печатать разъёмом вниз."""
+    outer = tube(ARM_SECTIONS, -ARM_H / 2, ARM_H / 2, ARM_N)
+    zone = slab(-ARM_H - 1, ARM_SPLIT_Z)
+    cover = outer.cut(arm_inner()).intersect(zone)
+    # Бортик, входящий внутрь луча
+    lip = (arm_inner().intersect(slab(ARM_SPLIT_Z - 1.0, ARM_SPLIT_Z))
+           .union(arm_inner(FIT).intersect(slab(ARM_SPLIT_Z, ARM_SPLIT_Z + 1.5)))
+           .cut(arm_inner(1.3)).intersect(zbox(34, COVER_TIP_X - 8, -50, 50, -50, 50)))
+    cover = cover.union(lip)
+    cover = cover.union(cyls(COVER_PTS, PILLAR_D, -ARM_H, ARM_H + ARM_SPLIT_Z).intersect(outer))
+    cover = cover.cut(cyls(COVER_PTS, M3_CLEAR, -ARM_H, ARM_H + ARM_SPLIT_Z))
+    cover = cover.cut(tip_disc(ARM_TIP_R + FIT, -ARM_H - 1, 0))
+    x0, x1 = ARM_ROOT_L + 14, COVER_TIP_X - 12
+    n = int((x1 - x0) // 9)
+    slots = [(x0 + 4.5 + i * 9, 0) for i in range(n)]
+    cover = cover.cut(cq.Workplane("XY").workplane(offset=-ARM_H - 1).pushPoints(slots)
+                      .slot2D(20, 3.0, angle=90).extrude(5))
+    return cover.cut(cyls([(COVER_TIP_X - 8, 0)], 6.0, -ARM_H - 1, 5))
 
 
-def make_motor_pod(pod_h):
-    """Стойка мотора. Координаты: низ z = 0 (верх луча), ось мотора в (0, 0).
-    Печатать верхом вниз."""
-    pod = cyls([(0, 0)], 2 * ARM_TIP_R, 0, pod_h)
-    pod = pod.cut(cyls([(0, 0)], 2 * (ARM_TIP_R - POD_WALL), 0, pod_h - POD_TOP_T))
-    ring = (cyls([(0, 0)], 2 * (ARM_TIP_R - POD_WALL), 0, POD_RING_T)
-            .cut(cyls([(0, 0)], 2 * POD_RING_IN_R, 0, POD_RING_T)))
-    pod = pod.union(ring)
+def revolve(points):
+    """Тело вращения вокруг Z по точкам (r, z)."""
+    return cq.Workplane("XZ").polyline(points).close().revolve(360, (0, 0, 0), (0, 1, 0))
+
+
+def make_motor_pod():
+    """Стойка мотора: низ z = 0 (верх луча), ось мотора в (0, 0). Печатать верхом вниз."""
+    h, r, rt = POD_H, ARM_TIP_R, POD_TOP_R
+    pod = (cq.Workplane("XZ").moveTo(0, 0).lineTo(r, 0).lineTo(r, 2)
+           .spline([(r - 1.2, h * 0.6), (rt, h)], tangents=[(0, 1), (-0.5, 1)], includeCurrent=True)
+           .lineTo(0, h).close().revolve(360, (0, 0, 0), (0, 1, 0)))
+    pod = pod.cut(cyls([(0, 0)], 2 * POD_RING_IN_R, 0, h - POD_TOP_T))
     pod = pod.cut(cyls(polar_pts((0, 0), POD_SCREW_R, (45, 135, 225, 315)), INSERT_D, 0, INSERT_H))
     holes = [(-MOTOR_HOLES[0] / 2, 0), (MOTOR_HOLES[0] / 2, 0),
              (0, -MOTOR_HOLES[1] / 2), (0, MOTOR_HOLES[1] / 2)]
-    pod = pod.cut(cyls(holes, M3_CLEAR, pod_h - POD_TOP_T, POD_TOP_T))
-    pod = pod.cut(cyls([(0, 0)], MOTOR_SHAFT_D, pod_h - POD_TOP_T, POD_TOP_T))
+    pod = pod.cut(cyls(holes, M3_CLEAR, h - POD_TOP_T, POD_TOP_T))
+    pod = pod.cut(cyls([(0, 0)], MOTOR_SHAFT_D, h - POD_TOP_T, POD_TOP_T))
     # Прорезь под провода мотора (в сторону корпуса)
-    pod = pod.cut(zbox(-ARM_TIP_R - 1, -12.0, -4.0, 4.0, pod_h - POD_TOP_T - 6, pod_h))
-    return pod
+    return pod.cut(zbox(-r - 1, -9.0, -4.0, 4.0, h - 6, h))
 
 
 def make_leg():
-    """Опора под мотором. Координаты: верх z = 0 (низ луча). Печатать фланцем вниз."""
-    leg = cyls([(0, 0)], 2 * ARM_TIP_R, -LEG_FLANGE_T, LEG_FLANGE_T)
-    leg = leg.union(cyls([(0, 0)], LEG_D, -LEG_H, LEG_H))
-    leg = leg.union(cyls([(0, 0)], LEG_FOOT_D, -LEG_H, 3.0))
-    leg = leg.cut(cyls([(0, 0)], LEG_D - 2 * LEG_WALL, -LEG_H, LEG_H))
-    leg = leg.cut(cyls(polar_pts((0, 0), POD_SCREW_R, (45, 225)), M3_CLEAR, -LEG_FLANGE_T,
-                       LEG_FLANGE_T))
-    return leg
+    """Опора под мотором: верх z = 0 (низ луча). Печатать фланцем вниз."""
+    def cone(off, z0, z1):
+        r0, r1, h = ARM_TIP_R - off, LEG_FOOT_R - off, LEG_H
+        return (cq.Workplane("XZ").moveTo(0, z0).lineTo(r0, z0)
+                .spline([(r0 - 1.5, -8), (r1 + 3.5, -h * 0.45), (r1, z1)],
+                        tangents=[(0, -1), (0, -1)], includeCurrent=True)
+                .lineTo(0, z1).close().revolve(360, (0, 0, 0), (0, 1, 0)))
+    leg = cone(0, 0, -LEG_H).faces("<Z").edges().fillet(4.0)
+    leg = leg.cut(cone(LEG_WALL, -LEG_FLANGE_T, -LEG_H + 4))
+    pts = polar_pts((0, 0), POD_SCREW_R, (45, 225))
+    leg = leg.cut(cyls(pts, M3_CLEAR, -LEG_FLANGE_T - 1, LEG_FLANGE_T + 2))
+    return leg.cut(cyls(pts, M3_HEAD_D, -LEG_H, LEG_H - LEG_FLANGE_T))
 
 
 def make_flow_bracket():
@@ -567,12 +730,13 @@ def make_flow_bracket():
 # ---------------------------------------------------------------------------
 # Проверки, экспорт, сборка
 # ---------------------------------------------------------------------------
-def pod_height(canopy):
-    """Высота стоек, чтобы винты прошли над обтекателем с зазором."""
-    discs = cyls(MOTOR_XY, PROP_D + 2 * PROP_CLEAR, 0, 300)
-    common = canopy.intersect(discs)
-    zmax = common.val().BoundingBox().zmax if common.val().Volume() > 0 else 0.0
-    return max(POD_MIN_H, zmax + PROP_VCLEAR - MOTOR_H - PROP_HUB_H)
+def prop_gap(parts):
+    """Наименьшее расстояние от дисков винтов до корпуса."""
+    z = POD_H + MOTOR_H + PROP_HUB_H
+    disc = cyls([MOTOR_XY[0]], PROP_D, z, 2).val()
+    front = parts["canopy_front"].val().distance(disc)
+    disc = cyls([MOTOR_XY[1]], PROP_D, z, 2).val()
+    return min(front, parts["canopy_rear"].val().distance(disc))
 
 
 def check_fits_bed(name, shape):
@@ -585,35 +749,44 @@ def check_fits_bed(name, shape):
     return ok
 
 
+def export_stl(shape, path):
+    """Пишет STL и проверяет: сетка закрыта, объём как у CAD-тела. Иначе — другая точность."""
+    volume = shape.val().Volume()
+    for tol, ang in ((0.05, 0.15), (0.05, 0.12), (0.04, 0.1), (0.05, 0.2), (0.03, 0.08)):
+        shape.val().copy(mesh=False).exportStl(str(path), tolerance=tol, angularTolerance=ang)
+        mesh = trimesh.load(str(path))
+        if mesh.is_watertight and abs(mesh.volume / volume - 1) < 0.01:
+            return True
+    return False
+
+
 def ghost_box(size, center_xy, z0):
     return (cq.Workplane("XY").box(*size, centered=(True, True, False))
             .translate((*center_xy, z0)))
 
 
-def build_assembly(parts, pod_h):
-    asm = cq.Assembly(name="drone_frame")
-    body = cq.Color(0.95, 0.45, 0.1)
-    dark = cq.Color(0.2, 0.2, 0.2)
-    light = cq.Color(0.9, 0.9, 0.9)
-    asm.add(parts["deck"], name="deck", color=light)
-    asm.add(parts["canopy"], name="canopy", color=body)
-    asm.add(parts["lower_shell"], name="lower_shell", color=body)
-    asm.add(parts["tail_cap"], name="tail_cap", color=body)
+def placed_parts(parts):
+    """Все детали на своих местах: [(имя, тело, группа цвета)]."""
+    out = [(n, parts[n], g) for n, g in (("deck", "light"), ("canopy_front", "body"),
+           ("canopy_rear", "body"), ("lower_shell", "body"), ("chin", "body"),
+           ("tail_cap", "body"))]
     for i, a in enumerate(ARM_ANGLES):
-        asm.add(place_on_arm(parts["arm"], a), name=f"arm_{i}", color=body)
-        asm.add(place_on_arm(parts["arm_cover"].translate((0, 0, -ARM_H)), a),
-                name=f"arm_cover_{i}", color=body)
-        asm.add(place_on_arm(parts["motor_pod"].translate((MOTOR_X, 0, 0)), a),
-                name=f"motor_pod_{i}", color=light)
-        asm.add(place_on_arm(parts["leg"].translate((MOTOR_X, 0, -ARM_H)), a),
-                name=f"leg_{i}", color=dark)
-    asm.add(place_on_arm(parts["flow_bracket"].translate((COVER_TIP_X, 0, -ARM_H)), ARM_ANGLES[2]),
-            name="flow_bracket", color=dark)
+        out += [
+            (f"arm_{i}", place_on_arm(parts["arm"], a), "arm"),
+            (f"arm_cover_{i}", place_on_arm(parts["arm_cover"], a), "arm"),
+            (f"motor_pod_{i}", place_on_arm(parts["motor_pod"].translate((MOTOR_X, 0, 0)), a), "light"),
+            (f"leg_{i}", place_on_arm(parts["leg"].translate((MOTOR_X, 0, -ARM_H)), a), "dark"),
+        ]
+    out.append(("flow_bracket", place_on_arm(
+        parts["flow_bracket"].translate((COVER_TIP_X, 0, -ARM_H)), ARM_ANGLES[2]), "dark"))
+    return out
 
-    ghost = cq.Color(0.2, 0.6, 0.9, 0.6)
+
+def ghost_parts():
+    """Макеты компонентов."""
     top = DECK_T
     stack = top + PIXHAWK_STACK_H - PIXHAWK[2]
-    ghosts = {
+    g = {
         "pixhawk": ghost_box(PIXHAWK, PIXHAWK_POS, stack),
         "damper": ghost_box((*DAMPER_PLATE[:2], stack - top - DAMPER_BOSS_H), PIXHAWK_POS,
                             top + DAMPER_BOSS_H),
@@ -621,52 +794,96 @@ def build_assembly(parts, pod_h):
         "receiver": ghost_box(RX, RX_POS, top),
         "pdb": ghost_box((*PDB, 5.0), PDB_POS, top + PDB_STANDOFF_H),
         "power_module": ghost_box(PM, PM_POS, top),
-        "battery": ghost_box(BATTERY, ((BATT_FRONT + BATT_REAR) / 2, 0), LOWER_Z + WALL + FIT),
+        "battery": ghost_box(BATTERY, (BATT_FRONT - BATTERY[0] / 2, 0), BATT_Z0),
         "gimbal": ghost_box(GIMBAL, (GIMBAL_X, 0), -GIMBAL_SPACER - GIMBAL[2]),
     }
-    prop_z = pod_h + MOTOR_H + PROP_HUB_H
     for i, a in enumerate(ARM_ANGLES):
-        mx, my = MOTOR_XY[i]
-        ghosts[f"motor_{i}"] = cyls([(mx, my)], MOTOR_D, pod_h, MOTOR_H)
-        ghosts[f"prop_{i}"] = cyls([(mx, my)], PROP_D, prop_z, 2)
-        ex, ey = arm_point(a, (DECK_BOLT_X[1] + COVER_TIP_X) / 2)
-        ghosts[f"esc_{i}"] = (cq.Workplane("XY").box(*ESC, centered=(True, True, False))
-                              .rotate((0, 0, 0), (0, 0, 1), a)
-                              .translate((ex, ey, -ARM_H + ARM_COVER_T)))
-    for name, shape in ghosts.items():
-        asm.add(shape, name=f"ref_{name}", color=ghost)
+        g[f"motor_{i}"] = cyls([MOTOR_XY[i]], MOTOR_D, POD_H, MOTOR_H)
+        g[f"prop_{i}"] = cyls([MOTOR_XY[i]], PROP_D, POD_H + MOTOR_H + PROP_HUB_H, 2)
+        ex, ey = arm_point(a, (DECK_BOLTS[2][0] + PILLAR_D / 2 + COVER_TIP_X - PILLAR_D / 2) / 2)
+        g[f"esc_{i}"] = (cq.Workplane("XY").box(*ESC).rotate((0, 0, 0), (0, 0, 1), a)
+                         .translate((ex, ey, -ARM_H / 2)))
+    return g
+
+
+COLORS = {"body": (0.95, 0.35, 0.05), "arm": (0.12, 0.12, 0.13),
+          "light": (0.92, 0.92, 0.92), "dark": (0.08, 0.08, 0.08)}
+
+
+def build_assembly(parts):
+    """Сборка: повторяющиеся детали — ссылки на одно тело, файл меньше."""
+    asm = cq.Assembly(name="drone_frame")
+    offset = {"motor_pod": (MOTOR_X, 0, 0), "leg": (MOTOR_X, 0, -ARM_H)}
+    for name, shape, group in placed_parts(parts):
+        base, _, i = name.rpartition("_")
+        loc = cq.Location()
+        if i.isdigit():
+            x, y, z = offset.get(base, (0, 0, 0))
+            shape = parts[base]
+            loc = (cq.Location(cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), ARM_ANGLES[int(i)])
+                   * cq.Location(cq.Vector(ARM_ROOT_R + x, y, z)))
+        asm.add(shape, name=name, loc=loc, color=cq.Color(*COLORS[group]))
+    for name, shape in ghost_parts().items():
+        asm.add(shape, name=f"ref_{name}", color=cq.Color(0.2, 0.6, 0.9, 0.6))
     return asm
 
 
+def collisions(parts, limit=5.0):
+    """Пересечения деталей и макетов объёмом больше limit мм3."""
+    items = [(n, s.val()) for n, s, _ in placed_parts(parts)]
+    items += [("ref_" + n, s.val()) for n, s in ghost_parts().items()]
+    items = [(n, s, s.BoundingBox()) for n, s in items]
+    found = []
+    for (n1, s1, a), (n2, s2, b) in combinations(items, 2):
+        if (a.xmin < b.xmax and b.xmin < a.xmax and a.ymin < b.ymax and b.ymin < a.ymax
+                and a.zmin < b.zmax and b.zmin < a.zmax):
+            v = s1.intersect(s2).Volume()
+            if v > limit:
+                found.append((n1, n2, v))
+    return found
+
+
 def make_parts():
-    canopy = make_canopy()
-    pod_h = pod_height(canopy)
-    parts = {
-        "deck": make_deck(),
-        "canopy": canopy,
-        "lower_shell": make_lower_shell(),
-        "tail_cap": make_tail_cap(),
-        "arm": make_arm(),
-        "arm_cover": make_arm_cover(),
-        "motor_pod": make_motor_pod(pod_h),
-        "leg": make_leg(),
-        "flow_bracket": make_flow_bracket(),
-    }
-    return parts, pod_h
+    parts = {"deck": make_deck()}
+    parts["canopy_front"], parts["canopy_rear"] = make_canopy()
+    parts["lower_shell"], parts["chin"], parts["tail_cap"] = make_lower()
+    parts["arm"] = make_arm()
+    parts["arm_cover"] = make_arm_cover()
+    parts["motor_pod"] = make_motor_pod()
+    parts["leg"] = make_leg()
+    parts["flow_bracket"] = make_flow_bracket()
+    return parts
 
 
 def main():
     OUT_DIR.mkdir(exist_ok=True)
-    parts, pod_h = make_parts()
+    parts = make_parts()
+    ok = True
     for name, shape in parts.items():
-        check_fits_bed(name, shape)
-        cq.exporters.export(shape, str(OUT_DIR / f"{name}.step"))
-        cq.exporters.export(shape, str(OUT_DIR / f"{name}.stl"),
-                            tolerance=0.05, angularTolerance=0.1)
-    build_assembly(parts, pod_h).export(str(OUT_DIR / "assembly.step"))
-    print(f"Длина корпуса {BODY_FRONT - BODY_REAR:.0f} мм, диагональ моторов {MOTOR_DIAG:.0f} мм")
-    print(f"Стойки моторов {pod_h:.1f} мм, от земли до палубы {-GROUND_Z:.0f} мм")
-    print(f"Файлы сохранены в {OUT_DIR}")
+        ok &= check_fits_bed(name, shape)
+        solids = shape.solids().vals()
+        if len(solids) != 1 or not all(s.isValid() for s in solids):
+            print(f"  ВНИМАНИЕ: {name}: тел {len(solids)}, корректность {[s.isValid() for s in solids]}")
+            ok = False
+        cq.exporters.export(shape, str(OUT_DIR / f"{name}.step"),
+                            opt={"write_pcurves": False})
+        if not export_stl(shape, OUT_DIR / f"{name}.stl"):
+            print(f"  ВНИМАНИЕ: {name}: STL не герметичный")
+            ok = False
+    gap = prop_gap(parts)
+    print(f"Зазор винт — корпус: {gap:.1f} мм")
+    if gap < PROP_CLEAR:
+        ok = False
+    grams = sum(s.val().Volume() * (4 if n in ("arm", "arm_cover", "motor_pod", "leg") else 1)
+                for n, s in parts.items()) / 1000 * PETG_DENSITY
+    print(f"Масса печати при 100% заполнении: {grams:.0f} г")
+    if "--check" in sys.argv:
+        for a, b, v in collisions(parts):
+            print(f"ПЕРЕСЕЧЕНИЕ: {a} и {b}, {v:.0f} мм3")
+            ok = False
+    build_assembly(parts).export(str(OUT_DIR / "assembly.step"), write_pcurves=False)
+    if not ok:
+        raise SystemExit("Есть ошибки, см. выше")
 
 
 if __name__ == "__main__":

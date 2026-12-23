@@ -103,7 +103,7 @@ def build(parts):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     white, orange = (0.85, 0.85, 0.85), (0.9, 0.13, 0.01)
     mats = {"body": painted("Корпус", orange, white),
-            "arm": material("Луч", (0.018, 0.018, 0.02), 0.35, coat=0.3),
+            "arm": material("Карбон", (0.018, 0.018, 0.02), 0.35, coat=0.3),
             "light": material("Белый", white, 0.3, coat=0.4),
             "dark": material("Чёрный", (0.012, 0.012, 0.012), 0.45),
             "metal": material("Металл", (0.35, 0.35, 0.37), 0.3, metal=0.9),
@@ -197,11 +197,15 @@ def render(names, width=1400):
     sc.camera = bpy.data.objects["cam_front"]
 
 
-EXPLODE = {"canopy_front": (45, 0, 130), "canopy_rear": (-45, 0, 130), "tail_cap": (-90, 0, -70),
-           "lower_shell": (0, 0, -110), "chin": (40, 0, -90), "ref_battery": (-190, 0, 0), "ref_gps": (-45, 0, 175),
-           "ref_gimbal": (40, 0, -170), "ref_esc": (0, 0, -30), "ref_motor": (0, 0, 60),
-           "ref_prop": (0, 0, 85), "motor_pod": (0, 0, 30), "arm_cover": (0, 0, -55),
-           "leg": (0, 0, -60), "flow_bracket": (0, 0, -85)}
+EXPLODE = {"canopy_front": (45, 0, 150), "canopy_rear": (-45, 0, 150), "tail_cap": (-90, 0, -170),
+           "lower_shell": (0, 0, -170), "ref_battery": (-60, 0, -95), "ref_gps": (-45, 0, 195),
+           "ref_gimbal": (60, 0, -170), "ref_esc": (0, 0, -95), "deck": (0, 0, 50),
+           "ref_pixhawk": (0, 0, 50), "ref_damper": (0, 0, 50), "ref_orange": (0, 0, 50),
+           "ref_receiver": (0, 0, 50), "ref_pdb": (0, 0, 50), "ref_power": (0, 0, 50),
+           "tube_clamp": (0, 0, -30), "motor_leg": (0, 0, -45), "ref_motor": (0, 0, 50),
+           "ref_prop": (0, 0, 75), "motor_top": (0, 0, 20)}
+OUTWARD = ("ref_motor", "ref_prop", "motor_top", "motor_leg", "tube_0", "tube_1", "tube_2", "tube_3",
+           "flow_bracket")
 
 
 def exploded(width=1600):
@@ -211,19 +215,16 @@ def exploded(width=1600):
     for ob in bpy.data.objects:
         if ob.type != "MESH":
             continue
+        shift = Vector((0, 0, 0))
         for key, v in EXPLODE.items():
             if ob.name.startswith(key):
                 shift = Vector(v)
-                if key in ("ref_esc", "ref_motor", "ref_prop", "motor_pod", "arm_cover", "leg",
-                           "flow_bracket"):
-                    c = sum((Vector(p) for p in ob.bound_box), Vector()) / 8
-                    shift += Vector((c.x, c.y, 0)).normalized() * 70
-                ob.location = shift
-                moved.append(ob)
-        if ob.name.startswith("arm_") and not ob.name.startswith("arm_cover"):
+        if ob.name.startswith(OUTWARD):
             c = sum((Vector(p) for p in ob.bound_box), Vector()) / 8
-            ob.location = Vector((c.x, c.y, 0)).normalized() * 70
-            moved.append(ob)
+            far = 40 if ob.name.startswith(("tube", "flow")) else 80
+            shift = shift + Vector((c.x, c.y, 0)).normalized() * far
+        ob.location = shift
+        moved.append(ob)
     cam = bpy.data.objects["cam_front"]
     keep = cam.location.copy(), cam.rotation_euler.copy()
     cam.location = (1050, -1050, 620)

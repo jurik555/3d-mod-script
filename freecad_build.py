@@ -33,6 +33,7 @@ PARTS = {
     "tail_cap": ("Хвостовой люк", "Корпус", BLACK, None),
     "chin": ("Рамка гимбала", "Корпус", DARK, None),
     "deck": ("Палуба", "Рама", WHITE, None),
+    "capture_bridge": ("Мостик видеозахвата", "Рама", WHITE, None),
     "hub": ("Крестовина", "Рама", WHITE, None),
     "tube_clamp": ("Хомут трубки", "Лучи", WHITE, ANGLES),
     "tube": ("Трубка карбон (покупная)", "Лучи", (0.05, 0.05, 0.06), ANGLES),
@@ -42,7 +43,10 @@ PARTS = {
 }
 REF_NAMES = {"battery": "Батарея", "pixhawk": "Pixhawk", "damper": "Виброразвязка", "orange_pi": "Orange Pi",
              "receiver": "Приёмник", "pdb": "PDB", "power_module": "Power module", "gimbal": "Гимбал",
-             "esc": "ESC", "motor": "Мотор", "prop": "Диск винта"}
+             "esc": "ESC", "hdmi_adapter": "Адаптер micro-HDMI", "hdmi_plug_cam": "Вилка HDMI у камеры",
+             "hdmi_plug_cap": "Вилка HDMI у захвата", "hdmi_cable": "Кабель HDMI", "capture": "Видеозахват",
+             "capture_tail": "Видеозахват, хвостик", "usbc_plug": "Вилка Type-C", "usbc_cable": "Кабель Type-C",
+              "motor": "Мотор", "prop": "Диск винта"}
 
 
 def rot(angle):
@@ -88,7 +92,42 @@ def paint(ob, color, transparency=0):
 
 def ref_label(name):
     base, _, i = name.rpartition("_")
-    return f"{REF_NAMES[base]} {int(i) + 1}" if i.isdigit() else REF_NAMES[name]
+    return f"{REF_NAMES[base]} {int(i) + 1}" if i.isdigit() else REF_NAMES.get(name, name)
+
+
+def add_part(doc, groups, name, shape):
+    label, group, color, arms = PARTS[name]
+    src = doc.addObject("Part::Feature", f"src_{name}")
+    src.Label = f"{label} (исходник)"
+    src.Shape = shape
+    groups["Исходники"].addObject(src)
+    body = doc.addObject("PartDesign::Body", f"body_{name}")
+    body.Label = label
+    body.BaseFeature = src
+    groups[group].addObject(body)
+    if arms:
+        body.Placement = rot(arms[0])
+        for i, a in enumerate(arms[1:], 2):
+            ln = doc.addObject("App::Link", f"link_{name}_{i}")
+            ln.LinkedObject = body
+            ln.LinkTransform = False
+            ln.Placement = rot(a)
+            ln.Label = f"{label} — луч {i}"
+            groups[group].addObject(ln)
+    doc.recompute()
+    paint(body, color)
+    for ob in body.Group:
+        paint(ob, color)
+    src.Visibility = False
+
+
+def add_ref(doc, groups, name, shape):
+    ob = doc.addObject("Part::Feature", f"ref_{name}")
+    ob.Label = ref_label(name)
+    ob.Shape = shape
+    groups["Макеты"].addObject(ob)
+    video = name.startswith(("hdmi", "capture", "usbc"))
+    paint(ob, (0.9, 0.35, 0.1) if video else (0.2, 0.5, 0.9), 85 if name.startswith("prop") else 40)
 
 
 def create(shapes, refs):
@@ -97,47 +136,29 @@ def create(shapes, refs):
     for g in ("Корпус", "Рама", "Лучи", "Макеты", "Исходники"):
         groups[g] = doc.addObject("App::DocumentObjectGroup", "Group")
         groups[g].Label = g
-    for name, (label, group, color, arms) in PARTS.items():
-        src = doc.addObject("Part::Feature", f"src_{name}")
-        src.Label = f"{label} (исходник)"
-        src.Shape = shapes[name]
-        groups["Исходники"].addObject(src)
-        body = doc.addObject("PartDesign::Body", f"body_{name}")
-        body.Label = label
-        body.BaseFeature = src
-        groups[group].addObject(body)
-        if arms:
-            body.Placement = rot(arms[0])
-            for i, a in enumerate(arms[1:], 2):
-                ln = doc.addObject("App::Link", f"link_{name}_{i}")
-                ln.LinkedObject = body
-                ln.LinkTransform = False
-                ln.Placement = rot(a)
-                ln.Label = f"{label} — луч {i}"
-                groups[group].addObject(ln)
-        doc.recompute()
-        paint(body, color)
-        for ob in body.Group:
-            paint(ob, color)
-        src.Visibility = False
+    for name in PARTS:
+        add_part(doc, groups, name, shapes[name])
     for name, shape in refs.items():
-        ob = doc.addObject("Part::Feature", f"ref_{name}")
-        ob.Label = ref_label(name)
-        ob.Shape = shape
-        groups["Макеты"].addObject(ob)
-        paint(ob, (0.2, 0.5, 0.9), 85 if name.startswith("prop") else 40)
+        add_ref(doc, groups, name, shape)
     doc.recompute()
     return doc
 
 
 def update(doc, shapes, refs):
     """Новые формы из скрипта подставляются под уже сделанные правки."""
+    groups = {g.Label: g for g in doc.Objects if g.TypeId == "App::DocumentObjectGroup"}
     for name, s in shapes.items():
-        doc.getObject(f"src_{name}").Shape = s
+        src = doc.getObject(f"src_{name}")
+        if src:
+            src.Shape = s
+        else:                       # детали, которых раньше не было
+            add_part(doc, groups, name, s)
     for name, s in refs.items():
         ob = doc.getObject(f"ref_{name}")
         if ob:
             ob.Shape = s
+        else:
+            add_ref(doc, groups, name, s)
     doc.recompute()
     bad = [ob.Label for ob in doc.Objects if not ob.isValid()]
     if bad:

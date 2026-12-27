@@ -87,7 +87,8 @@ def build(parts):
     for name, shape in d.ghost_parts().items():
         if name.startswith(("prop", "gimbal")):
             continue
-        mesh_object("ref_" + name, shape, mats["metal" if "motor" in name else "ref"], refs)
+        mesh_object("ref_" + name, shape, mats["metal" if "motor" in name else
+                    "accent" if name.startswith(("hdmi", "usbc", "capture")) else "ref"], refs)
 
     # Винты и гимбал — упрощённые, только для вида
     import cadquery as cq
@@ -105,12 +106,20 @@ def build(parts):
         p = prop.rotate((0, 0, 0), (0, 0, 1), 25 + 75 * i).translate((mx, my, zp))
         mesh_object(f"ref_prop_{i}", p, mats["dark"], refs)
     gx, gz = d.GIMBAL_X, -d.GIMBAL_SPACER
-    mount = d.cyls([(gx, 0)], 44, gz - 14, 14).union(d.zbox(gx - 22, gx - 12, -27, -17, gz - 50, gz - 8))
-    mount = mount.union(d.ycyl(gx - 6, -27, -18, gz - 46, 26))
-    cam = d.zbox(gx - 24, gx + 25, -17, 19, gz - 66, gz - 27).edges().fillet(8)
+    bx, by, bh = d.GIMBAL_BASE
+    zb = gz - bh
+    mount = d.zbox(gx - bx / 2, gx + bx / 2, -by / 2, by / 2, zb, gz - 15).edges("|Z").chamfer(5)
+    mount = mount.union(d.zbox(gx - bx / 2, gx + bx / 2, -by / 2, by / 2, gz - 14, gz - 12).edges("|Z").chamfer(5))
+    mount = mount.union(d.zbox(gx - bx / 2, gx + bx / 2, -by / 2, by / 2, gz - 2, gz).edges("|Z").chamfer(5))
+    mount = mount.union(d.cyls([(gx + a, b) for a in (-16, 16) for b in (-16, 16)], 9, gz - 15, 14))
+    zc = gz - d.GIMBAL[2] + 22                  # середина камеры
+    mount = mount.union(d.cyls([(gx, 0)], 30, zb - 7, 8)).union(d.zbox(gx - 22, gx - 12, -27, -17, zc - 8, zb))
+    mount = mount.union(d.zbox(gx - 22, gx - 12, -27, 8, zb - 7, zb - 2))
+    mount = mount.union(d.ycyl(gx - 6, -27, -18, zc, 26))
+    cam = d.zbox(gx - 24, gx + 25, -17, 19, zc - 21, zc + 20).edges().fillet(8)
     mesh_object("ref_gimbal_mount", mount, mats["metal"], refs)
     mesh_object("ref_gimbal_camera", cam, mats["metal"], refs)
-    lens = cq.Workplane("YZ").workplane(offset=gx + 24).center(1, gz - 47).circle(11).extrude(3)
+    lens = cq.Workplane("YZ").workplane(offset=gx + 24).center(1, zc).circle(11).extrude(3)
     mesh_object("ref_gimbal_lens", lens, mats["dark"], refs)
     x, y = d.GPS_HOLDER_POS
     z = d.GPS_PAD_Z
@@ -174,7 +183,8 @@ EXPLODE = {"canopy_front": (45, 0, 150), "canopy_rear": (-45, 0, 150), "tail_cap
            "lower_shell": (0, 0, -170), "chin": (45, 0, -60), "ref_battery": (-60, 0, -95), "ref_gps": (-45, 0, 190),
            "ref_gimbal": (60, 0, -170), "ref_esc": (0, 0, -95), "deck": (0, 0, 50),
            "ref_pixhawk": (0, 0, 50), "ref_damper": (0, 0, 50), "ref_orange": (0, 0, 50),
-           "ref_receiver": (0, 0, 50), "ref_pdb": (0, 0, 50), "ref_power": (0, 0, 50),
+           "ref_receiver": (0, 0, 50), "capture_bridge": (0, 0, 85), "ref_capture": (0, 0, 85),
+           "ref_hdmi_plug_cap": (0, 0, 85), "ref_usbc": (0, 0, 50), "ref_hdmi": (0, 0, -20), "ref_pdb": (0, 0, 50), "ref_power": (0, 0, 50),
            "tube_clamp": (0, 0, -30), "motor_leg": (0, 0, -45), "ref_motor": (0, 0, 50),
            "ref_prop": (0, 0, 75), "motor_top": (0, 0, 20)}
 OUTWARD = ("ref_motor", "ref_prop", "motor_top", "motor_leg", "tube_0", "tube_1", "tube_2", "tube_3",

@@ -33,7 +33,7 @@ PARTS = {
     "tail_cap": ("Хвостовой люк", "Корпус", BLACK, None),
     "chin": ("Рамка гимбала", "Корпус", DARK, None),
     "deck": ("Палуба", "Рама", WHITE, None),
-    "capture_bridge": ("Мостик видеозахвата", "Рама", WHITE, None),
+    "rack": ("Подвес захвата, AS60 и приёмника", "Рама", WHITE, None),
     "hub": ("Крестовина", "Рама", WHITE, None),
     "tube_clamp": ("Хомут трубки", "Лучи", WHITE, ANGLES),
     "tube": ("Трубка карбон (покупная)", "Лучи", (0.05, 0.05, 0.06), ANGLES),
@@ -43,8 +43,9 @@ PARTS = {
 }
 REF_NAMES = {"battery": "Батарея", "pixhawk": "Pixhawk", "damper": "Виброразвязка", "orange_pi": "Orange Pi",
              "receiver": "Приёмник", "pdb": "PDB", "power_module": "Power module", "gimbal": "Гимбал",
-             "esc": "ESC", "hdmi_adapter": "Адаптер micro-HDMI", "hdmi_plug_cam": "Вилка HDMI у камеры",
-             "hdmi_plug_cap": "Вилка HDMI у захвата", "hdmi_cable": "Кабель HDMI", "capture": "Видеозахват",
+             "esc": "ESC", "hdmi_adapter": "Адаптер micro-HDMI", "hdmi_mm": "HDMI папа-папа",
+             "capture": "Видеозахват", "as60": "Антиискровой AS60", "xt60_battery": "XT60 батареи",
+             "xt60_main": "XT60 к PDB", "power_main": "Провод к PDB",
              "capture_tail": "Видеозахват, хвостик", "usbc_plug": "Вилка Type-C", "usbc_cable": "Кабель Type-C",
               "motor": "Мотор", "prop": "Диск винта"}
 
@@ -159,6 +160,19 @@ def update(doc, shapes, refs):
             ob.Shape = s
         else:
             add_ref(doc, groups, name, s)
+    # Детали, которых в скрипте больше нет: убрать, если пользователь их не правил
+    for ob in [o for o in doc.Objects if o.Name.startswith(("src_", "ref_"))]:
+        kind, name = ob.Name.split("_", 1)
+        if name in (shapes if kind == "src" else refs):
+            continue
+        body = doc.getObject(f"body_{name}") if kind == "src" else None
+        if body and len([f for f in body.Group if f.TypeId != "PartDesign::FeatureBase"]):
+            print("ДЕТАЛИ БОЛЬШЕ НЕТ В СКРИПТЕ, но в ней есть правки, оставлена:", body.Label)
+            continue
+        if body:
+            body.removeObjectsFromDocument()
+            doc.removeObject(body.Name)
+        doc.removeObject(ob.Name)
     doc.recompute()
     bad = [ob.Label for ob in doc.Objects if not ob.isValid()]
     if bad:

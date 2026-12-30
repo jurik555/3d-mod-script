@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Модель дрона</title>
+<meta name="claude:search" content="Интерактивная 3D-модель корпуса дрона. Модель вращают пальцем или мышью, приближают, разбирают и собирают по шагам ползунком, скрывают детали и смотрят их названия. Светлый фон, тёмный гранёный корпус, оранжевая видеолиния. 3D viewer, exploded view, взрыв-схема.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&display=swap">
+<style>
+:root{--bg:#e9e7e1;--ink:#1d1f21;--mute:#5b5e60;--panel:#fff;--line:#d2cfc6;--acc:#c94f12}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);color-scheme:light;font:16px/1.4 "Golos Text",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+main{flex:1;position:relative;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+header{position:absolute;left:16px;top:12px;right:120px;pointer-events:none}
+h1{font-size:22px;line-height:1.1;font-weight:600;margin:0}
+#info{margin:4px 0 0;color:var(--mute);font-size:15px;min-height:42px}
+button{font:500 15px/1 inherit;font-family:inherit;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}
+button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#open{position:absolute;right:12px;top:12px}
+#sel{position:absolute;left:12px;bottom:12px;display:flex;gap:8px}
+#sel[hidden]{display:none}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);pointer-events:none}
+#load[hidden]{display:none}
+footer{background:var(--panel);border-top:1px solid var(--line);padding:10px 16px 12px}
+.row{display:flex;gap:8px;align-items:center;max-width:980px;margin:0 auto}
+.views{margin-top:8px;overflow-x:auto;justify-content:safe center}
+.views button{flex:none}
+#go{background:var(--acc);border-color:var(--acc);color:#fff;flex:none;width:124px}
+#go:hover{background:#a83f0b}
+input[type=range]{flex:1;height:44px;margin:0;accent-color:var(--acc);cursor:pointer}
+#step{max-width:980px;margin:0 auto 4px;font-weight:500}
+aside{position:absolute;right:0;top:0;bottom:0;width:min(320px,86vw);background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:12px 16px 20px}
+aside[hidden]{display:none}
+aside h2{font-size:16px;font-weight:600;margin:0}
+.group{display:flex;justify-content:space-between;align-items:center;margin-top:12px;border-bottom:1px solid var(--line)}
+.group button{border:0;padding:0 4px;color:var(--acc)}
+label{display:flex;gap:10px;align-items:center;min-height:40px;cursor:pointer;font-size:15px}
+label input{width:20px;height:20px;accent-color:var(--ink);flex:none}
+label i{width:12px;height:12px;border-radius:3px;border:1px solid #0003;flex:none}
+</style>
+</head>
+<body>
+<main>
+  <canvas id="view" aria-label="Трёхмерная модель дрона"></canvas>
+  <header><h1>Модель дрона, версия 5.3.1</h1><p id="info">Крути пальцем или мышью. Нажми на деталь, чтобы узнать название.</p></header>
+  <button id="open" aria-expanded="false">Детали</button>
+  <div id="sel" hidden><button id="hide">Скрыть деталь</button><button id="solo">Только её</button></div>
+  <div id="load">Загружаю модель…</div>
+  <aside id="list" hidden></aside>
+</main>
+<footer>
+  <div id="step">Дрон собран</div>
+  <div class="row"><button id="go">Разобрать</button><input id="t" type="range" min="0" max="7" step="0.01" value="0" aria-label="Разбор по шагам"></div>
+  <div class="row views" id="views"></div>
+</footer>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const STEPS = ['Дрон собран', 'Обтекатель: 6 винтов по бортам, снять вверх', 'Хвостовой люк: 2 винта, батарея выходит назад',
+  'Нижний корпус: 5 винтов, снять вниз, ESC стоят в нём', 'Камера и рамка вокруг неё', 'Электроника на палубе',
+  'Видеолиния, AS60 и их подвес', 'Лучи, хомуты и крестовина'];
+const VIEWS = {'Общий': [1, -.95, .6], 'Спереди': [1, 0, .08], 'Сбоку': [0, -1, .08], 'Сзади': [-1, 0, .08], 'Сверху': [-.001, 0, 1], 'Снизу': [-.001, 0, -1]};
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function start() {
+  const cv = $('view'), box = cv.parentElement;
+  const gl = new THREE.WebGLRenderer({canvas: cv, antialias: true});
+  gl.setPixelRatio(Math.min(devicePixelRatio, 2));
+  gl.outputEncoding = THREE.sRGBEncoding;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#e9e7e1');
+  const cam = new THREE.PerspectiveCamera(32, 1, 10, 9000);
+  cam.up.set(0, 0, 1);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b2a4, .75));
+  for (const [x, y, z, k] of [[500, -600, 900, .6], [-700, 500, 300, .3], [200, 300, -800, .22]]) {
+    const l = new THREE.DirectionalLight(0xffffff, k); l.position.set(x, y, z); scene.add(l);
+  }
+  const orbit = new THREE.OrbitControls(cam, cv);
+  orbit.enableDamping = !calm; orbit.dampingFactor = .12;
+  orbit.minDistance = 120; orbit.maxDistance = 4000;
+
+  const meshes = [], hidden = new Set();
+  let t = 0, goal = null, fly = null, picked = null, ghost = false, dirty = true;
+  const redraw = () => { dirty = true; };
+  orbit.addEventListener('change', redraw);
+
+  const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+  function add(p) {
+    const xyz = new Int16Array(bytes(p.p)), idx = new Uint32Array(bytes(p.i)), g0 = new THREE.BufferGeometry();
+    g0.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(xyz, v => v / 100), 3));
+    g0.setIndex(new THREE.BufferAttribute(idx, 1));
+    const g = g0.toNonIndexed(); g.computeVertexNormals();
+    const edges = new THREE.EdgesGeometry(g0, 28);
+    for (const a of p.angles) {
+      const r = a * Math.PI / 180;
+      const mat = new THREE.MeshStandardMaterial({color: p.color, roughness: .62, metalness: .08, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+      mat.color.convertSRGBToLinear();
+      const m = new THREE.Mesh(g, mat);
+      m.rotation.z = r;
+      m.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({color: 0x000000, transparent: true, opacity: .28})));
+      m.userData = {p, off: new THREE.Vector3(p.move[0] + Math.cos(r) * p.radial, p.move[1] + Math.sin(r) * p.radial, p.move[2])};
+      scene.add(m); meshes.push(m);
+    }
+  }
+
+  const ease = x => x * x * (3 - 2 * x);
+  function place() {
+    for (const m of meshes) {
+      const {p, off} = m.userData;
+      m.position.copy(off).multiplyScalar(ease(Math.min(1, Math.max(0, t - p.step + 1))));
+    }
+    const n = Math.min(7, Math.ceil(t - .02));
+    $('step').textContent = n ? `Шаг ${n} из 7. ${STEPS[n]}` : STEPS[0];
+    $('go').textContent = (goal ?? t) > 3.5 ? 'Собрать' : 'Разобрать';
+    redraw();
+  }
+  function setT(v) { t = v; $('t').value = v; place(); }
+
+  // Камера отъезжает так, чтобы дрон помещался в узкий экран
+  const size = k => (305 + 95 * k) / Math.tan(cam.fov * Math.PI / 360) / Math.min(1, cam.aspect * .95);
+  function view(dir, k = (goal ?? t) / 7, quick) {
+    const target = new THREE.Vector3(0, 0, -25), pos = new THREE.Vector3(...dir).normalize().multiplyScalar(size(k)).add(target);
+    if (quick || calm) { cam.position.copy(pos); orbit.target.copy(target); orbit.update(); redraw(); return; }
+    fly = {a: cam.position.clone(), b: pos, ta: orbit.target.clone(), tb: target, k: 0};
+  }
+
+  function look() {
+    for (const m of meshes) {
+      const {p} = m.userData, on = picked === p.id;
+      const glass = ghost && p.group === 'Корпус' && !on;
+      m.visible = !hidden.has(p.id);
+      m.material.transparent = glass; m.material.opacity = glass ? .16 : 1; m.material.depthWrite = !glass;
+      m.material.emissive.set(on ? 0x7a2a00 : 0);
+      m.material.needsUpdate = true;
+    }
+    redraw();
+  }
+  function pick(id) {
+    picked = id;
+    const p = id && meshes.find(m => m.userData.p.id === id).userData.p;
+    $('info').textContent = p ? `${p.name}: ${p.printed ? 'печатная деталь' : 'покупная, форма упрощена'}` : 'Крути пальцем или мышью. Нажми на деталь, чтобы узнать название.';
+    $('sel').hidden = !p;
+    look();
+  }
+
+  const ray = new THREE.Raycaster();
+  let down = null;
+  cv.addEventListener('pointerdown', e => { down = down ? null : [e.clientX, e.clientY]; fly = null; });
+  cv.addEventListener('pointerup', e => {
+    if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) {
+      const r = cv.getBoundingClientRect();
+      ray.setFromCamera({x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2}, cam);
+      const hit = ray.intersectObjects(meshes.filter(m => m.visible && !(ghost && m.userData.p.group === 'Корпус')), false)[0];
+      pick(hit ? hit.object.userData.p.id : null);
+    }
+    down = null;
+  });
+  cv.addEventListener('pointercancel', () => { down = null; });
+
+  const kinds = () => [...new Map(meshes.map(m => [m.userData.p.id, m.userData.p])).values()];
+  function sync() {
+    for (const c of $('list').querySelectorAll('input')) c.checked = !hidden.has(c.dataset.id);
+    $('all').hidden = !hidden.size;
+    look();
+  }
+  function list() {
+    const all = kinds(), el = $('list');
+    el.innerHTML = '<div class="group" style="margin-top:0"><h2>Детали</h2><button id="close">Закрыть</button></div>' +
+      [...new Set(all.map(p => p.group))].map(g => `<div class="group"><h2>${g}</h2><button data-g="${g}">Вкл / выкл</button></div>` +
+        all.filter(p => p.group === g).map(p => `<label><input type="checkbox" id="c-${p.id}" data-id="${p.id}" checked><i style="background:${p.color}"></i>${p.name}</label>`).join('')).join('');
+    el.addEventListener('change', e => { hidden[e.target.checked ? 'delete' : 'add'](e.target.dataset.id); sync(); });
+    el.addEventListener('click', e => {
+      if (e.target.id === 'close') toggle(false);
+      const g = e.target.dataset.g; if (!g) return;
+      const ids = all.filter(p => p.group === g).map(p => p.id), off = ids.some(i => !hidden.has(i));
+      ids.forEach(i => hidden[off ? 'add' : 'delete'](i)); sync();
+    });
+  }
+  function toggle(v) { $('list').hidden = !v; $('open').setAttribute('aria-expanded', v); }
+
+  $('views').innerHTML = '<button id="glass" aria-pressed="false">Прозрачный корпус</button><button id="all" hidden>Показать всё</button>' +
+    Object.keys(VIEWS).map(v => `<button data-v="${v}">${v}</button>`).join('');
+  $('views').addEventListener('click', e => {
+    if (e.target.dataset.v) view(VIEWS[e.target.dataset.v]);
+    if (e.target.id === 'glass') { ghost = !ghost; e.target.setAttribute('aria-pressed', ghost); look(); }
+    if (e.target.id === 'all') { hidden.clear(); sync(); }
+  });
+  $('open').addEventListener('click', () => toggle(true));
+  $('hide').addEventListener('click', () => { hidden.add(picked); pick(null); sync(); });
+  $('solo').addEventListener('click', () => { kinds().forEach(p => p.id !== picked && hidden.add(p.id)); sync(); });
+  $('t').addEventListener('input', e => { goal = null; t = +e.target.value; place(); });
+  $('go').addEventListener('click', () => {
+    goal = (goal ?? t) > 3.5 ? 0 : 7;
+    view(cam.position.clone().sub(orbit.target).toArray(), goal / 7);
+    if (calm) { const g = goal; goal = null; setT(g); } else place();
+  });
+
+  function fit() {
+    const w = box.clientWidth, h = box.clientHeight;
+    if (!w || !h) return;
+    gl.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); redraw();
+  }
+  let last = 0;
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    if (goal !== null) {
+      const s = Math.sign(goal - t), v = t + s * dt * 1.25;
+      if (!s || (goal - v) * s <= 0) { const g = goal; goal = null; setT(g); } else setT(v);
+    }
+    if (fly) {
+      fly.k = Math.min(1, fly.k + dt * 1.6);
+      const e = ease(fly.k);
+      // по дуге, а не сквозь модель
+      const va = fly.a.clone().sub(fly.ta), vb = fly.b.clone().sub(fly.tb), r = va.length() + (vb.length() - va.length()) * e;
+      const mix = va.normalize().lerp(vb.normalize(), e); if (mix.length() < .05) mix.x += .1;
+      orbit.target.lerpVectors(fly.ta, fly.tb, e);
+      cam.position.copy(orbit.target).addScaledVector(mix.normalize(), r);
+      if (fly.k === 1) fly = null;
+      dirty = true;
+    }
+    orbit.update();
+    if (dirty) { dirty = false; gl.render(scene, cam); }
+    requestAnimationFrame(frame);
+  }
+
+  fetch('parts.json').then(r => { if (!r.ok) throw Error(r.status); return r.json(); }).then(data => {
+    data.forEach(add); list(); fit(); view(VIEWS['Общий'], 0, true); place(); look();
+    $('load').hidden = true;
+    new ResizeObserver(fit).observe(box);
+    requestAnimationFrame(frame);
+  }).catch(() => { $('load').textContent = 'Модель не загрузилась. Обнови страницу.'; });
+}
+try { start(); } catch (e) { $('load').textContent = 'Не удалось запустить 3D. Проверь, включён ли WebGL в браузере.'; }
+}
+</script>
+</body>
+</html>

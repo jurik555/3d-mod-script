@@ -1,4 +1,4 @@
-"""Параметрическая рама-корпус спасательного дрона, версия 5.2 (CadQuery).
+"""Параметрическая рама-корпус спасательного дрона, версия 5.3 (CadQuery).
 
 Запуск:  python drone_frame.py [--check]    (--check: поиск пересечений деталей)
 Результат: папка out/ с STEP (для Onshape) и STL (для печати) по каждой детали
@@ -14,7 +14,8 @@ Z = 0 — нижняя плоскость палубы (верх лучей) и 
 Детали:
   canopy_front, canopy_rear  обтекатель из двух частей, стык на винтах M3 изнутри
   deck          палуба: сверху электроника, снизу крестовина, нижний корпус, гимбал
-  rack          подвес под палубой сзади: видеозахват, антиискровой AS60 и приёмник
+  rack          подвес под палубой сзади: видеозахват и антиискровой AS60
+  rx_shelf      полка приёмника над платой питания
   hub           крестовина под палубой: делает раму жёсткой, верхняя половина хомутов
   tube_clamp x4 нижняя половина хомута трубки
   lower_shell   нижний корпус: батарея, по 2 ESC с каждой стороны один за другим
@@ -57,30 +58,32 @@ BOSS_D = 9.0         # бобышки под термовставки
 # Компоненты (Д x Ш x В)
 # ---------------------------------------------------------------------------
 PIXHAWK = (81.5, 50.0, 15.5)       # Pixhawk 2.4.8 (ИЗМЕРИТЬ, клоны отличаются)
-DAMPER_PLATE = (100.0, 70.0, 1.5)  # нижняя пластина виброразвязки из комплекта (ИЗМЕРИТЬ)
-DAMPER_HOLES = (90.0, 60.0)        # шаг отверстий нижней пластины (ИЗМЕРИТЬ)
+DAMPER_PLATE = (100.0, 70.0, 1.5)  # нижняя пластина виброразвязки (снято с фото на сетке)
+DAMPER_HOLES = (45.0, 45.0)        # отверстия M3 пластины; крайние 88 x 57 заняты шарами
 DAMPER_BALL_H = 12.0               # высота резиновых шаров (ИЗМЕРИТЬ)
 DAMPER_TOP_T = 1.5
-DAMPER_BOSS_H = 3.0
+DAMPER_BOSS_H = 4.0                # под пластиной торчат шляпки шаров, около 2 мм
 PIXHAWK_TAPE = 1.0
 PIXHAWK_STACK_H = (DAMPER_BOSS_H + DAMPER_PLATE[2] + DAMPER_BALL_H
                    + DAMPER_TOP_T + PIXHAWK_TAPE + PIXHAWK[2])
 
 OPI = (65.0, 32.0, 1.6)            # Orange Pi Zero 3W (ИЗМЕРИТЬ)
-OPI_HOLES = (58.0, 25.0)           # шаг отверстий платы (ИЗМЕРИТЬ)
+OPI_HOLES = (58.0, 23.0)           # шаг отверстий платы (по фото производителя, ИЗМЕРИТЬ)
 OPI_TOP_H = 14.0                   # высота над платой с радиатором (ИЗМЕРИТЬ)
 OPI_STANDOFF_H = 5.0
 RX = (47.0, 26.2, 15.0)            # FlySky FS-iA6B, антенны внутри обтекателя
 # Видео без кабеля: камера -> адаптер micro-HDMI -> HDMI папа-папа -> видеозахват -> Type-C в Orange Pi.
 # Всё соединено напрямую в одну линию (длина, высота, толщина; снято с фото на сетке).
-HDMI_PORT_H = 22.0                 # от верхней пластины камеры до оси порта (по фото, ИЗМЕРИТЬ!)
-HDMI_ADAPTER = (29.5, 20.2, 10.8)
+# Порт камеры лежит плашмя и сдвинут к левому борту, поэтому вся линия плоская и идёт со сдвигом.
+HDMI_PORT_H = 16.0                 # от наружной пластины камеры до оси порта (измерено)
+HDMI_Y = 8.9                       # сдвиг порта от середины камеры влево (снято с фото, +-0.7)
+HDMI_ADAPTER = (29.5, 20.2, 10.8)  # длина, ширина (поперёк дрона), толщина
 HDMI_MM = (23.0, 20.5, 11.5)       # корпус папа-папа между гнёздами (ИЗМЕРИТЬ)
 CAPTURE = (58.0, 23.0, 11.2)
 CAPTURE_TAIL = 14.0                # конус у выхода кабеля
 USBC_PLUG = (26.0, 10.5, 6.5)
 USBC_CABLE_D, USBC_CABLE_L = 4.2, 103.0
-USBC_Y = 9.5                       # порт Type-C от середины платы, второй на 21.5 (ИЗМЕРИТЬ)
+USBC_Y = -9.0                      # Type-C для данных; питание на -21.7 (по фото производителя)
 AS60 = (51.0, 24.0, 13.5)          # антиискровой переходник XT60
 AS60_BOARD = 34.0                  # широкая часть (плата в термоусадке)
 PDB = (36.0, 36.0)                 # плата распределения питания (ИЗМЕРИТЬ свою)
@@ -89,8 +92,8 @@ PDB_STANDOFF_H = 5.0
 PM = (25.0, 21.0, 9.0)             # power module 3DR (ИЗМЕРИТЬ)
 ESC = (80.0, 28.0, 10.0)           # Emax BLHeli 40A с конденсаторами (снято с фото на сетке)
 FLOW = (21.6, 16.0, 6.5)           # MicoAir MTF-02P
-GIMBAL = (55.0, 55.0, 95.0)        # SIYI A8 Mini, высота вместе с виброразвязкой (по фото, ИЗМЕРИТЬ)
-GIMBAL_BASE = (48.0, 48.0, 32.0)   # неподвижное основание с виброразвязкой (по фото, ИЗМЕРИТЬ)
+GIMBAL = (66.0, 66.0, 92.0)        # SIYI A8 Mini: круг, который камера заметает при поворотах; низ при взгляде вниз
+GIMBAL_BASE = (48.0, 60.0, 28.0)   # неподвижное основание с виброразвязкой (снято с фото на сетке)
 GIMBAL_HOLES = (40.0, 40.0)        # шаг крепёжных отверстий гимбала (ИЗМЕРИТЬ)
 GIMBAL_CABLE_D = 14.0
 BATTERY = (136.0, 44.0, 36.0)      # отсек под 6S 2500 (133 x 43 x 34); 4S 2800 (~120 x 34 x 32) — с пеной
@@ -114,24 +117,26 @@ PROP_CLEAR = 6.0                   # минимальный зазор от ви
 W, WB = 45.0, 43.5                 # полуширина верха и низа (низ чуть уже — видна ступенька)
 TOP, SIDE_Z, TOP_W = 50.0, 17.0, 29.0
 UPPER_BOTTOM = -22.0
-X_FRONT, X_REAR = 125.0, -142.0
+X_FRONT, X_REAR = 129.0, -142.0
 BATT_RAISE = 4.2                   # над полом: под батареей вставки контейнера
-GIMBAL_SPACER = 2.0                # шайбы между палубой и камерой
+GIMBAL_SPACER = 3.0                # шайбы между палубой и камерой: сверху торчат шляпки шаров
 HDMI_Z = -GIMBAL_SPACER - HDMI_PORT_H                    # ось видеотракта под крестовиной
-BATT_TOP = HDMI_Z - CAPTURE[1] / 2 - 1.6                 # батарея под захватом
-BELLY_BOTTOM = round(BATT_TOP - BATTERY[2] - BATT_RAISE - FIT - SKIN, 1)
+ESC_TOP = -24.6                    # ESC под хомутами трубок (их низ на -21.5)
+BELLY_BOTTOM = ESC_TOP - 45.5      # ниже скос дна: ESC должны встать над ним
+BATT_TOP = BELLY_BOTTOM + SKIN + FIT + BATT_RAISE + BATTERY[2]
+assert BATT_TOP < HDMI_Z - CAPTURE[2] / 2 - 1.5, "батарея упирается в видеозахват"
 UPPER = [
     [(0, 0, TOP), (1, 0, TOP), (0, 1, TOP)],                                    # крыша
     [(0, 0, UPPER_BOTTOM), (1, 0, UPPER_BOTTOM), (0, 1, UPPER_BOTTOM)],
     [(0, W, 0), (1, W, 0), (0, W, 1)],                                          # борта
     [(0, W, SIDE_Z), (1, W, SIDE_Z), (0, TOP_W, TOP)],                          # скаты
-    [(54, 0, TOP), (54, 1, TOP), (100, 0, 33)],                                 # капот
-    [(100, 0, 33), (100, 1, 33), (X_FRONT, 0, 16)],
-    [(58, W, SIDE_Z), (58, TOP_W, TOP), (X_FRONT, 21, 14)],                     # скулы
-    [(62, W, 0), (62, W, 1), (104, 40, 0)],
-    [(104, 40, 0), (104, 40, 1), (X_FRONT, 25, 0)],
+    [(58, 0, TOP), (58, 1, TOP), (104, 0, 33)],                                 # капот
+    [(104, 0, 33), (104, 1, 33), (X_FRONT, 0, 16)],
+    [(62, W, SIDE_Z), (62, TOP_W, TOP), (X_FRONT, 21, 14)],                     # скулы
+    [(66, W, 0), (66, W, 1), (108, 40, 0)],
+    [(108, 40, 0), (108, 40, 1), (X_FRONT, 25, 0)],
     [(X_FRONT, 0, 0), (X_FRONT, 1, 0), (X_FRONT, 0, 1)],
-    [(55, 0, UPPER_BOTTOM), (55, 1, UPPER_BOTTOM), (112, 0, -5)],               # подбородок
+    [(55, 0, UPPER_BOTTOM), (55, 1, UPPER_BOTTOM), (116, 0, -5)],               # подбородок
     [(-56, 0, TOP), (-56, 1, TOP), (X_REAR, 0, 27)],                            # спина
     [(-72, W, SIDE_Z), (-72, TOP_W, TOP), (X_REAR, 28, 19)],
     [(-116, W, 0), (-116, W, 1), (X_REAR, 37, 0)],
@@ -165,36 +170,41 @@ SHOULDER = [
 EDGE_R = 2.0                       # скругление рёбер
 
 DECK_T = 5.0
-DECK_X = (-122.0, 119.0)
+DECK_X = (-122.0, 123.0)
 X_JOINT = 0.0                      # стык передней и задней половины обтекателя
 X_CHIN = 55.0                      # дальше вперёд под палубой рамка гимбала chin
 X_TAIL = -116.0                    # стык нижнего корпуса и хвостового люка
 
 # Раскладка на палубе (центры)
-PIXHAWK_POS = (0.0, 0.0)
-OPI_POS = (-68.0, 0.0)              # поперёк, портами Type-C назад
-PDB_POS = (73.5, 13.4)
-PM_POS = (84.5, -16.5)
+PIXHAWK_POS = (4.0, 0.0)
+OPI_POS = (-64.0, 0.0)              # поперёк, портами Type-C назад
+PDB_POS = (77.5, 13.4)
+PM_POS = (88.5, -16.5)
 CABLE_NOTCH = (8.0, -13.0, 13.0)          # вырез у хвоста под провод батареи (разъём у люка)
-CANOPY_SCREW_X = (103.0, 16.0, -112.0)   # винты обтекателя по бортам
+CANOPY_SCREW_X = (107.0, 16.0, -112.0)   # винты обтекателя по бортам
 CANOPY_SCREW_Z = 11.0
 TAB_T, TAB_L = 7.5, 9.0
-LOWER_SCREWS = [(45.0, 14.0), (45.0, -14.0)]   # по бокам от видеотракта; ещё 4 винта держат низ за хомуты трубок (SHELL_SCREW)
-CHIN_SCREWS = [(67.0, 36.0), (67.0, -36.0), (86.0, 35.0), (86.0, -35.0)]
+LOWER_SCREWS = [(45.0, -14.0)]     # слева место занято видеотрактом; ещё 4 винта держат низ за хомуты трубок (SHELL_SCREW)
+CHIN_SCREWS = [(70.0, 37.0), (70.0, -37.0), (90.0, 36.5), (90.0, -36.5)]
 CABLE_SLOTS = [(54.0, 13.5), (54.0, -13.5), (-55.0, 13.5), (-55.0, -13.5)]   # провода вниз к ESC
 CABLE_SLOT = (7.0, 15.0)
 
-# Подвес rack под палубой: винты M3 снизу в палубу. Левый борт — AS60, правый — приёмник
+# Подвес rack под палубой: винты M3 снизу в палубу
 RACK_SCREWS = [(-44.0, 13.5), (-44.0, -13.5), (-93.0, 22.0), (-93.0, -22.0)]
-RACK_CLIP = (-50.0, -37.5)         # скоба видеозахвата, x
-RACK_FOAM = 1.5                    # пена с каждой стороны захвата: камера висит на резинках
+RACK_CLIP = (-54.0, -36.0)         # скоба видеозахвата, x
+RACK_TIE_X = -50.0                 # стяжка вокруг конуса захвата
+RACK_FOAM = 1.5                    # пена вокруг захвата: камера висит на резинках
 RACK_T = 2.4
-AS60_C = (-79.0, 22.5, -26.3)      # центр антиискрового переходника
-RX_C = (-79.0, -20.1, -23.3)       # центр приёмника
+AS60_C = (-79.0, -12.9, -15.5)     # центр антиискрового переходника
+
+# Полка приёмника стоит на плате питания, на тех же винтах
+RX_POS = (70.0, 1.0)
+RX_LEG_H = 8.0                     # от платы питания до полки
+RX_SHELF_T = 3.0
 
 # Гимбал
-GIMBAL_X = 87.0
-GIMBAL_OPENING = (57.0, 60.0)
+GIMBAL_X = 91.0
+GIMBAL_OPENING = (53.0, 64.0)
 GIMBAL_CABLE_DX = 22.0
 
 # Обтекатель
@@ -227,7 +237,6 @@ TAIL_LUG_Z, TAIL_LUG_H, TAIL_LUG_L, TAIL_LUG_T = -17.2, 9.0, 11.0, 8.0
 # Каждый вставляется сверху между двумя столбиками и стенкой.
 ESC_X = (10.0, -78.0)              # между ними 8 мм под провода
 ESC_Y = WB - SKIN - 0.6 - ESC[2] / 2
-ESC_TOP = BELLY_BOTTOM + 45.5
 ESC_POST_DX = (-25.0, 25.0)
 ESC_POST = (6.0, 2.8)              # столбик: вдоль борта, поперёк
 
@@ -237,14 +246,15 @@ MOTOR_R = MOTOR_DIAG / 2
 ARM_ROOT_R = 0.0
 TUBE_D, TUBE_ID = 16.0, 14.0       # ИЗМЕРИТЬ свою трубку
 TUBE_Z = -10.5                     # ось трубки
-TUBE_X = (36.0, MOTOR_R - 14.0)
+TUBE_X = (38.0, MOTOR_R - 12.0)
 TUBE_L = TUBE_X[1] - TUBE_X[0]
 SPLIT_GAP = 0.2                    # недожим каждой половины хомута
 
 # Крестовина и хомуты
 HUB_X, HUB_W = 74.0, 31.0
 CLAMP_X0, CLAMP_H = 38.0, 11.0
-CLAMP_BOLTS = [(43.5, -11.6), (43.5, 11.6), (60.5, -11.6), (60.5, 11.6)]
+CLAMP_CORNER_Y = 21.6              # внутренние углы хомутов срезаны: между ними видеотракт и XT60
+CLAMP_BOLTS = [(47.0, -11.6), (47.0, 11.6), (60.5, -11.6), (60.5, 11.6)]
 SHELL_SCREW = [(69.5, -11.6), (69.5, 11.6)]   # винты нижнего корпуса снизу в хомут
 CLAMP_PIN_X = 52.0                 # винт насквозь через трубку: держит от проворота
 HEAD_SINK = 1.7                    # утопить головки в палубу (винты с низкой головкой)
@@ -533,6 +543,10 @@ def make_tube_clamp():
     c = clamp_outline(CLAMP_X0, z0, TUBE_Z - SPLIT_GAP).edges("|X and <Z").fillet(2.5)
     c = c.cut(bar(0, 200, TUBE_D))
     c = c.cut(cyls(CLAMP_BOLTS, M3_CLEAR, -50, 60))
+    k = CLAMP_CORNER_Y * math.sqrt(2)              # граница |y| в координатах луча
+    for v in (-1, 1):
+        c = c.cut(cq.Workplane("XY").workplane(offset=z0 - 1)
+                  .polyline([(0, 0), (k, 0), (k + 20, v * 20), (0, v * 20)]).close().extrude(CLAMP_H + 2))
     c = c.cut(cyls(CLAMP_BOLTS + SHELL_SCREW, INSERT_D, z0, INSERT_H))
     # Сквозной винт: гайка M3 частично утоплена снизу, до ESC остаётся около 0.8 мм
     nut = (cq.Workplane("XY").workplane(offset=z0).center(CLAMP_PIN_X, 0)
@@ -702,56 +716,69 @@ def make_lower():
 
 
 def hdmi_gate():
-    w, h = HDMI_ADAPTER[2] / 2 + 2.5, HDMI_ADAPTER[1] / 2 + 1.5
-    return zbox(40, 66, -w, w, HDMI_Z - h, 1)
+    w, h = HDMI_ADAPTER[1] / 2 + 1.5, HDMI_ADAPTER[2] / 2 + 1.5
+    return zbox(40, 71, HDMI_Y - w, HDMI_Y + w, HDMI_Z - h, 1)
 
 
 def make_rack():
-    """Подвес под палубой: скоба захвата, карманы AS60 и приёмника. Печатать плитой на стол.
+    """Подвес под палубой: скоба захвата и карман AS60. Печатать плитой на стол.
 
-    Детали вставляются снизу и держатся стяжкой или липучкой через пазы.
+    Детали вставляются снизу и держатся стяжкой через пазы.
     """
     t = RACK_T
     ax, ay, az = AS60_C
-    rx, ry, rz = RX_C
-    cw = CAPTURE[2] / 2 + RACK_FOAM              # полуширина скобы захвата
-    ctop = HDMI_Z + CAPTURE[1] / 2 + 1.0
-    zc = HDMI_Z - 7.0                            # низ стенок скобы
     c0, c1 = RACK_CLIP
-    ya, yr = ay + AS60[1] / 2 + FIT, ry - RX[1] / 2 - FIT     # наружные края карманов
-    x0, x1 = ax - AS60_BOARD / 2 - FIT - t, ax + AS60_BOARD / 2 + FIT + t
+    a, b = ax - AS60_BOARD / 2 - FIT, ax + AS60_BOARD / 2 + FIT
+    yl, yh = ay - AS60[1] / 2 - FIT, ay + AS60[1] / 2 + FIT
+    ctop = HDMI_Z + CAPTURE[2] / 2 + RACK_FOAM             # потолок над захватом
 
     # Плита к палубе
-    r = zbox(x0, x1, yr - t, ya + t, -t, 0).union(zbox(x1 - 1, c1, -19, 19, -t, 0))
-    # Скоба захвата
-    for s in (-1, 1):
-        y0, y1 = sorted((s * cw, s * (cw + t)))
-        r = r.union(zbox(c0, c1, y0, y1, zc, 0))
-    r = r.union(zbox(c0, c1, -cw - 1, cw + 1, ctop, ctop + 2))
-    for s in (-1, 1):                            # паз под стяжку
-        r = r.cut(zbox((c0 + c1) / 2 - 3, (c0 + c1) / 2 + 3, s * cw - 4, s * cw + 4, zc + 3, zc + 5.5))
-    # Карманы: потолок, боковые стенки и уголки, чтобы деталь не ездила вдоль
-    for cy, cz, wid, h, half in ((ay, az, AS60[1], AS60[2], AS60_BOARD / 2), (ry, rz, RX[1], RX[2], RX[0] / 2)):
-        a, b = ax - half - FIT, ax + half + FIT
-        yl, yh = cy - wid / 2 - FIT, cy + wid / 2 + FIT
-        top, low = cz + h / 2 + 0.3, cz - 2.0
-        r = r.union(zbox(a - t, b + t, yl - t, yh + t, top, top + 2))
-        for y0, y1 in ((yl - t, yl), (yh, yh + t)):
-            for u0, u1 in ((a - t, a + 7), (b - 7, b + t)):
-                r = r.union(zbox(u0, u1, y0, y1, low, 0))
-        for u0, u1 in ((a - t, a), (b, b + t)):
-            for y0, y1 in ((yl - t, yl + 3), (yh - 3, yh + t)):
-                r = r.union(zbox(u0, u1, y0, y1, low, 0))
-        r = r.cut(zbox(ax - 3, ax + 3, yl - t - 1, yh + t + 1, top - 0.01, top + 1.2))
+    r = zbox(a - t, b + t, yl - t, 26.5, -t, 0).union(zbox(b + t - 1, c1, -19, 19, -t, 0))
+    # Скоба захвата: потолок, две стенки у конуса, паз под стяжку
+    y0, y1 = HDMI_Y - 11.0, HDMI_Y + 11.0
+    r = r.union(zbox(c0, c1, y0 - 2, y1 + 2, ctop, 0).cut(zbox(c0 + 2, c1 + 1, y0, y1, ctop + 2, -t)))
+    for u0, u1 in ((y0 - 2, y0), (y1, y1 + 2)):
+        r = r.union(zbox(c0, -46.0, u0, u1, HDMI_Z - 3.0, 0))
+        r = r.cut(zbox(RACK_TIE_X - 2, RACK_TIE_X + 2, u0 - 1, u1 + 1, HDMI_Z - 1.5, HDMI_Z + 0.5))
+    # Карман AS60: потолок, стенки и уголки, чтобы деталь не ездила вдоль
+    top, low = az + AS60[2] / 2 + 0.3, az - 2.0
+    r = r.union(zbox(a - t, b + t, yl - t, yh + t, top, top + 2))
+    for v0, v1 in ((yl - t, yl), (yh, yh + t)):
+        for u0, u1 in ((a - t, a + 7), (b - 7, b + t)):
+            r = r.union(zbox(u0, u1, v0, v1, low, 0))
+    for u0, u1 in ((a - t, a), (b, b + t)):
+        for v0, v1 in ((yl - t, yl + 3), (yh - 3, yh + t)):
+            r = r.union(zbox(u0, u1, v0, v1, low, 0))
+    r = r.cut(zbox(ax - 3, ax + 3, yl - t - 1, yh + t + 1, top - 0.01, top + 1.2))
     # Доступ отвёрткой, проходы проводов, место под крестовину и хомуты
     r = r.cut(cyls(RACK_SCREWS, M3_CLEAR, -60, 61)).cut(cyls(RACK_SCREWS, 7.0, -60, 60 - t))
     for x, y in CABLE_SLOTS:
-        r = r.cut(zbox(x - 4.5, x + 4.5, y - 8.5, y + 8.5, -60, 1))
+        r = r.cut(zbox(x - 4.5, x + 4.5, y - 8.5, y + 8.5, -t - 0.01, 1))
     r = r.cut(on_arms(clamp_outline(0, TUBE_Z - CLAMP_H - 0.4, 1).union(
         zbox(0, HUB_X + 0.5, -HUB_W / 2 - 0.4, HUB_W / 2 + 0.4, TUBE_Z - CLAMP_H - 0.4, 1))))
-    r = r.cut(zbox(-120, X_TAIL + TAIL_LUG_L + 0.6, -60, -32, -60, 1))      # ушко люка
-    r = r.cut(zbox(-62.5, c0, -5.3, 5.3, HDMI_Z - 8, HDMI_Z + 8))              # конус захвата
     return main_solid(r)
+
+
+def make_rx_shelf():
+    """Полка приёмника: три ножки стоят на плате питания, винты M3 насквозь. Печатать вверх ногами."""
+    z0 = DECK_T + PDB_STANDOFF_H + 1.7
+    z1 = z0 + RX_LEG_H
+    holes = square_pts(PDB_POS, PDB_HOLES, PDB_HOLES)[:3]      # у четвёртой мешает борт
+    (rx, ry), (px, py) = RX_POS, PDB_POS
+    h = PDB_HOLES / 2 + 3.5
+    lx, ly = RX[1] / 2 + FIT, RX[0] / 2 + FIT              # приёмник стоит поперёк
+    plate = zbox(px - h, px + h, py - h, py + h, z1, z1 + RX_SHELF_T)
+    plate = plate.union(zbox(rx - lx - 1.6, rx + lx + 1.6, ry - ly - 1.6, ry + ly + 1.6, z1, z1 + RX_SHELF_T))
+    shelf = plate.union(cyls(holes, 7.0, z0, RX_LEG_H))
+    lip = rect_ring(RX_POS, (2 * lx, 2 * ly), 1.6, z1 + RX_SHELF_T, 3.0)
+    lip = lip.cut(zbox(rx - 7, rx + 7, -100, 100, z1, z1 + 20))    # разъёмы и антенны
+    shelf = shelf.union(lip)
+    shelf = shelf.intersect(hull(SKIN + 1.0))
+    # Окно: меньше веса, видно плату; пазы под стяжку
+    shelf = shelf.cut(zbox(px - 9, px + 9, py - 9, py + 9, z1 - 1, z1 + 10))
+    for s in (-1, 1):
+        shelf = shelf.cut(zbox(rx + s * (lx - 1.5) - 1.0, rx + s * (lx - 1.5) + 1.0, ry - 14.5, ry - 10, z1 - 1, z1 + 9))
+    return main_solid(shelf.cut(cyls(holes, M3_CLEAR, 0, 80)).cut(cyls(holes, M3_HEAD_D, z1 + RX_SHELF_T - 2.0, 20)))
 
 
 def make_chin():
@@ -911,24 +938,24 @@ def video_line():
 
     x = GIMBAL_X - GIMBAL_BASE[0] / 2
     g = {}
-    for name, (ln, h, w) in (("hdmi_adapter", HDMI_ADAPTER), ("hdmi_mm", HDMI_MM), ("capture", CAPTURE),
+    for name, (ln, w, h) in (("hdmi_adapter", HDMI_ADAPTER), ("hdmi_mm", HDMI_MM), ("capture", CAPTURE),
                              ("capture_tail", (CAPTURE_TAIL, 11.0, 9.0))):
-        g[name] = side(x - ln, x, w, h, 0, HDMI_Z)
+        g[name] = side(x - ln, x, w, h, HDMI_Y, HDMI_Z)
         x -= ln
     xo, zo = OPI_POS[0] - OPI[1] / 2, DECK_T + OPI_STANDOFF_H + OPI[2] + 1.6
     xt = xo - USBC_PLUG[0]
     g["usbc_plug"] = side(xt, xo, USBC_PLUG[1], USBC_PLUG[2], USBC_Y, zo)
     xb = xt - 13.0
-    g["usbc_cable"], length = cable([(x, 0, HDMI_Z), (xb, USBC_Y * 0.6, (HDMI_Z + zo) / 2), (xt, USBC_Y, zo)],
+    g["usbc_cable"], length = cable([(x, HDMI_Y, HDMI_Z), (xb, USBC_Y * 0.6, (HDMI_Z + zo) / 2), (xt, USBC_Y, zo)],
                                     USBC_CABLE_D)
     ax, ay, az = AS60_C
     g["as60"] = side(ax - AS60_BOARD / 2, ax + AS60_BOARD / 2, AS60[1], AS60[2], ay, az).union(
         side(ax - AS60[0] / 2, ax + AS60[0] / 2, 16.0, 8.5, ay, az))
     g["xt60_battery"] = side(ax - AS60[0] / 2 - 17, ax - AS60[0] / 2, 16.0, 8.5, ay, az)
     g["xt60_main"] = side(ax + AS60[0] / 2, ax + AS60[0] / 2 + 17, 16.0, 8.5, ay, az)
-    xs, ys = CABLE_SLOTS[0]
-    g["power_main"], _ = cable([(ax + AS60[0] / 2 + 17, ay, az), (0, 23, HDMI_Z - 4), (42, 23.5, HDMI_Z - 4),
-                                (xs - 0.5, ys + 5, -10), (xs - 0.5, ys + 4.0, 6)], 6.0, (1, 0, 0), (0, 0, 1))
+    xs, ys = CABLE_SLOTS[1]
+    g["power_main"], _ = cable([(ax + AS60[0] / 2 + 17, ay, az), (0, -8.0, -16.5), (22, -7.0, -17), (42, -5.3, -17),
+                                (xs - 0.5, -9, -8), (xs - 0.5, -10, 6)], 6.0, (1, 0, 0), (0, 0, 1))
     return g, length
 
 
@@ -936,7 +963,7 @@ def placed_parts(parts):
     """Все детали на своих местах: [(имя, тело, группа цвета)]."""
     out = [(n, parts[n], g) for n, g in (("deck", "light"), ("canopy_front", "body"),
            ("canopy_rear", "body"), ("lower_shell", "dark"), ("tail_cap", "dark"), ("chin", "body"),
-           ("hub", "light"), ("rack", "light"))]
+           ("hub", "light"), ("rack", "light"), ("rx_shelf", "light"))]
     tube_part = make_tube()
     for i, a in enumerate(ARM_ANGLES):
         out += [(f"{n}_{i}", place_on_arm(q, a), g) for n, q, g in (
@@ -955,13 +982,15 @@ def ghost_parts():
         "damper": ghost_box((*DAMPER_PLATE[:2], stack - top - DAMPER_BOSS_H), PIXHAWK_POS,
                             top + DAMPER_BOSS_H),
         "orange_pi": ghost_box((OPI[1], OPI[0], OPI[2] + OPI_TOP_H), OPI_POS, top + OPI_STANDOFF_H),
-        "receiver": ghost_box(RX, RX_C[:2], RX_C[2] - RX[2] / 2),
-        "pdb": ghost_box((*PDB, 5.0), PDB_POS, top + PDB_STANDOFF_H),
+        "receiver": ghost_box((RX[1], RX[0], RX[2]), RX_POS,
+                              top + PDB_STANDOFF_H + 1.7 + RX_LEG_H + RX_SHELF_T),
+        "pdb": ghost_box((*PDB, 1.6), PDB_POS, top + PDB_STANDOFF_H).union(
+            ghost_box((22, 22, 5.0), PDB_POS, top + PDB_STANDOFF_H)),
         "power_module": ghost_box(PM, PM_POS, top),
         "battery": ghost_box(BATTERY, (BATT_FRONT - BATTERY[0] / 2, 0), BATT_Z0),
         "gimbal": ghost_box(GIMBAL_BASE, (GIMBAL_X, 0), -GIMBAL_SPACER - GIMBAL_BASE[2]).union(
-            ghost_box((*GIMBAL[:2], GIMBAL[2] - GIMBAL_BASE[2] - 8), (GIMBAL_X, 0), -GIMBAL_SPACER - GIMBAL[2]))
-        .union(cyls([(GIMBAL_X, 0)], 30, -GIMBAL_SPACER - GIMBAL_BASE[2] - 9, 10)),
+            cyls([(GIMBAL_X, 0)], GIMBAL[0], -GIMBAL_SPACER - GIMBAL[2], GIMBAL[2] - GIMBAL_BASE[2] - 6))
+        .union(cyls([(GIMBAL_X, 0)], 30, -GIMBAL_SPACER - GIMBAL_BASE[2] - 7, 8)),
     }
     g.update(video_line()[0])
     for i, a in enumerate(ARM_ANGLES):
@@ -1013,6 +1042,7 @@ def make_parts():
     parts["lower_shell"], parts["tail_cap"] = make_lower()
     parts["chin"] = make_chin()
     parts["rack"] = make_rack()
+    parts["rx_shelf"] = make_rx_shelf()
     parts["hub"] = make_hub()
     parts["tube_clamp"] = make_tube_clamp()
     parts["motor_top"] = make_motor_top()

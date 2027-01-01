@@ -1,4 +1,4 @@
-"""Параметрическая рама-корпус спасательного дрона, версия 5.3.2 (CadQuery).
+"""Параметрическая рама-корпус спасательного дрона, версия 5.3.3 (CadQuery).
 
 Запуск:  python drone_frame.py [--check]    (--check: поиск пересечений деталей)
 Результат: папка out/ с STEP (для Onshape) и STL (для печати) по каждой детали
@@ -57,7 +57,7 @@ BOSS_D = 9.0         # бобышки под термовставки
 # ---------------------------------------------------------------------------
 # Компоненты (Д x Ш x В)
 # ---------------------------------------------------------------------------
-PIXHAWK = (81.5, 50.0, 15.5)       # Pixhawk 2.4.8 (ИЗМЕРИТЬ, клоны отличаются)
+PIXHAWK = (82.0, 50.0, 16.0)       # Pixhawk 2.4.8 (по 3D-модели пользователя)
 DAMPER_PLATE = (100.0, 70.0, 1.5)  # нижняя пластина виброразвязки (снято с фото на сетке)
 DAMPER_HOLES = (45.0, 45.0)        # отверстия M3 пластины; крайние 88 x 57 заняты шарами
 DAMPER_BALL_H = 12.0               # высота резиновых шаров (ИЗМЕРИТЬ)
@@ -67,8 +67,9 @@ PIXHAWK_TAPE = 1.0
 PIXHAWK_STACK_H = (DAMPER_BOSS_H + DAMPER_PLATE[2] + DAMPER_BALL_H
                    + DAMPER_TOP_T + PIXHAWK_TAPE + PIXHAWK[2])
 
-OPI = (65.0, 32.0, 1.6)            # Orange Pi Zero 3W (ИЗМЕРИТЬ)
-OPI_HOLES = (58.0, 23.0)           # шаг отверстий платы (по фото производителя, ИЗМЕРИТЬ)
+OPI = (65.0, 32.0, 1.2)            # Orange Pi Zero 3W (по 3D-модели пользователя)
+OPI_PORT = 1.1                     # разъёмы выступают за край платы
+OPI_HOLES = (58.0, 23.0)           # шаг отверстий платы (по 3D-модели)
 OPI_TOP_H = 14.0                   # высота над платой с радиатором (ИЗМЕРИТЬ)
 OPI_STANDOFF_H = 5.0
 RX = (47.0, 26.2, 15.0)            # FlySky FS-iA6B, антенны внутри обтекателя
@@ -83,7 +84,7 @@ CAPTURE = (58.0, 23.0, 11.2)
 CAPTURE_TAIL = 14.0                # конус у выхода кабеля
 USBC_PLUG = (26.0, 10.5, 6.5)
 USBC_CABLE_D, USBC_CABLE_L = 4.2, 103.0
-USBC_Y = -9.0                      # Type-C для данных; питание на -21.7 (по фото производителя)
+USBC_Y = -9.0                      # Type-C для данных; питание на -21.5 (по 3D-модели)
 AS60 = (51.0, 24.0, 13.5)          # антиискровой переходник XT60
 AS60_BOARD = 34.0                  # широкая часть (плата в термоусадке)
 LM2596 = (43.5, 21.5, 14.0)        # преобразователь 12 В для камеры (снято с фото на сетке, высота по каталогу)
@@ -491,7 +492,7 @@ def make_deck():
     deck = deck.cut(cyls(damper, INSERT_D, top + DAMPER_BOSS_H - INSERT_H, INSERT_H))
 
     opi = square_pts(OPI_POS, OPI_HOLES[1], OPI_HOLES[0])
-    deck = deck.union(cyls(opi, 6.0, top, OPI_STANDOFF_H))
+    deck = deck.union(cyls(opi, 5.0, top, OPI_STANDOFF_H))
     deck = deck.cut(cyls(opi, 2.2, 0, top + OPI_STANDOFF_H))
 
     # Крепление гимбала снизу, над ним плата питания
@@ -957,7 +958,7 @@ def video_line():
                              ("capture_tail", (CAPTURE_TAIL, 11.0, 9.0))):
         g[name] = side(x - ln, x, w, h, HDMI_Y, HDMI_Z)
         x -= ln
-    xo, zo = OPI_POS[0] - OPI[1] / 2, DECK_T + OPI_STANDOFF_H + OPI[2] + 1.6
+    xo, zo = OPI_POS[0] - OPI[1] / 2 - OPI_PORT, DECK_T + OPI_STANDOFF_H + OPI[2] + 1.45
     xt = xo - USBC_PLUG[0]
     g["usbc_plug"] = side(xt, xo, USBC_PLUG[1], USBC_PLUG[2], USBC_Y, zo)
     xb = xt - 13.0
@@ -988,15 +989,39 @@ def placed_parts(parts):
     return out
 
 
+def ghost_pixhawk(z):
+    """Корпус Pixhawk: прямоугольник с талией, фаска сверху."""
+    (ln, w, h), (x, y) = PIXHAWK, PIXHAWK_POS
+    a, b, q = ln / 2, w / 2, w / 2 - 2.0
+    pts = [(-a, -b), (-26.5, -b), (-20.5, -q), (20.5, -q), (26.5, -b), (a, -b)]
+    pts += [(px, -py) for px, py in reversed(pts)]
+    return (cq.Workplane("XY").workplane(offset=z).polyline(pts).close().extrude(h)
+            .faces(">Z").chamfer(1.9).translate((x, y, 0)))
+
+
+def ghost_orange_pi(z):
+    """Orange Pi Zero 3W: плата, порты назад, гребёнка вперёд, радиатор высотой OPI_TOP_H."""
+    x0, t = OPI_POS[0] - OPI[1] / 2, z + OPI[2]
+    b = zbox(x0, x0 + OPI[1], -OPI[0] / 2, OPI[0] / 2, z, t)
+    for y, w, h in ((USBC_Y, 9.0, 2.9), (-21.5, 9.0, 2.9), (20.1, 11.4, 3.3)):     # данные, питание, mini HDMI
+        b = b.union(zbox(x0 - OPI_PORT, x0 + 7, y - w / 2, y + w / 2, t - 0.1, t + h))
+    b = b.union(zbox(x0 + 24.2, x0 + 31.4, -25.4, 25.4, t - 0.1, t + 8.9))         # гребёнка GPIO
+    b = b.union(zbox(x0 + 5, x0 + 20, -1.8, 13.3, t - 0.1, t + OPI_TOP_H))         # процессор с радиатором
+    for v0, v1, u0, u1 in ((21.0, 32.5, 7.8, 19.8), (-32.8, -26.3, 7.1, 21.2),     # снизу: карта памяти, шлейфы
+                           (-9.7, 4.4, 25.7, 32.2), (5.9, 20.0, 25.7, 32.2)):
+        b = b.union(zbox(x0 + u0, x0 + u1, v0, v1, z - 2.1, z + 0.1))
+    return b
+
+
 def ghost_parts():
     """Макеты компонентов."""
     top = DECK_T
     stack = top + PIXHAWK_STACK_H - PIXHAWK[2]
     g = {
-        "pixhawk": ghost_box(PIXHAWK, PIXHAWK_POS, stack),
+        "pixhawk": ghost_pixhawk(stack),
         "damper": ghost_box((*DAMPER_PLATE[:2], stack - top - DAMPER_BOSS_H), PIXHAWK_POS,
                             top + DAMPER_BOSS_H),
-        "orange_pi": ghost_box((OPI[1], OPI[0], OPI[2] + OPI_TOP_H), OPI_POS, top + OPI_STANDOFF_H),
+        "orange_pi": ghost_orange_pi(top + OPI_STANDOFF_H),
         "receiver": ghost_box((RX[1], RX[0], RX[2]), RX_POS,
                               top + PDB_STANDOFF_H + 1.7 + RX_LEG_H + RX_SHELF_T),
         "pdb": ghost_box((*PDB, 1.6), PDB_POS, top + PDB_STANDOFF_H).union(

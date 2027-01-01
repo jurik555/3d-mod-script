@@ -41,13 +41,14 @@ aside h2{font-size:16px;font-weight:600;margin:0}
 .group button{border:0;padding:0 4px;color:var(--acc)}
 label{display:flex;gap:10px;align-items:center;min-height:40px;cursor:pointer;font-size:15px}
 label input{width:20px;height:20px;accent-color:var(--ink);flex:none}
+label span{flex:1}label button{border:0;padding:0 4px;color:var(--acc);flex:none}
 label i{width:12px;height:12px;border-radius:3px;border:1px solid #0003;flex:none}
 </style>
 </head>
 <body>
 <main>
   <canvas id="view" aria-label="Трёхмерная модель дрона"></canvas>
-  <header><h1>Модель дрона, версия 5.3.2</h1><p id="info">Крути пальцем или мышью. Нажми на деталь, чтобы узнать название.</p></header>
+  <header><h1>Модель дрона, версия 5.3.3</h1><p id="info">Крути пальцем или мышью. Нажми на деталь, чтобы узнать название.</p></header>
   <button id="open" aria-expanded="false">Детали</button>
   <div id="sel" hidden><button id="hide">Скрыть деталь</button><button id="solo">Только её</button></div>
   <div id="load">Загружаю модель…</div>
@@ -87,7 +88,7 @@ function start() {
   orbit.minDistance = 120; orbit.maxDistance = 4000;
 
   const meshes = [], hidden = new Set();
-  let t = 0, goal = null, fly = null, picked = null, ghost = false, dirty = true;
+  let t = 0, goal = null, fly = null, picked = null, focus = null, ghost = false, dirty = true;
   const redraw = () => { dirty = true; };
   orbit.addEventListener('change', redraw);
 
@@ -132,19 +133,29 @@ function start() {
     fly = {a: cam.position.clone(), b: pos, ta: orbit.target.clone(), tb: target, k: 0};
   }
 
+  // «Найти»: подлететь к детали
+  function near(id) {
+    const box3 = new THREE.Box3();
+    meshes.filter(m => m.userData.p.id === id).forEach(m => box3.expandByObject(m));
+    const c = box3.getCenter(new THREE.Vector3()), far = Math.max(520, box3.getSize(new THREE.Vector3()).length() * 2.4) / Math.min(1, cam.aspect * 1.2);
+    const pos = new THREE.Vector3(.7, -.7, .8).normalize().multiplyScalar(far).add(c);
+    if (calm) { cam.position.copy(pos); orbit.target.copy(c); orbit.update(); redraw(); return; }
+    fly = {a: cam.position.clone(), b: pos, ta: orbit.target.clone(), tb: c, k: 0};
+  }
+
   function look() {
     for (const m of meshes) {
       const {p} = m.userData, on = picked === p.id;
-      const glass = ghost && p.group === 'Корпус' && !on;
+      const glass = focus ? p.id !== focus : ghost && p.group === 'Корпус' && !on;
       m.visible = !hidden.has(p.id);
-      m.material.transparent = glass; m.material.opacity = glass ? .16 : 1; m.material.depthWrite = !glass;
-      m.material.emissive.set(on ? 0x7a2a00 : 0);
+      m.material.transparent = glass; m.material.opacity = glass ? (focus ? .07 : .16) : 1; m.material.depthWrite = !glass;
+      m.material.emissive.set(on && !focus ? 0x7a2a00 : 0);
       m.material.needsUpdate = true;
     }
     redraw();
   }
-  function pick(id) {
-    picked = id;
+  function pick(id, find) {
+    picked = id; focus = find ? id : null;
     const p = id && meshes.find(m => m.userData.p.id === id).userData.p;
     $('info').textContent = p ? `${p.name}: ${p.printed ? 'печатная деталь' : 'покупная, форма упрощена'}` : 'Крути пальцем или мышью. Нажми на деталь, чтобы узнать название.';
     $('sel').hidden = !p;
@@ -175,10 +186,15 @@ function start() {
     const all = kinds(), el = $('list');
     el.innerHTML = '<div class="group" style="margin-top:0"><h2>Детали</h2><button id="close">Закрыть</button></div>' +
       [...new Set(all.map(p => p.group))].map(g => `<div class="group"><h2>${g}</h2><button data-g="${g}">Вкл / выкл</button></div>` +
-        all.filter(p => p.group === g).map(p => `<label><input type="checkbox" id="c-${p.id}" data-id="${p.id}" checked><i style="background:${p.color}"></i>${p.name}</label>`).join('')).join('');
+        all.filter(p => p.group === g).map(p => `<label><input type="checkbox" id="c-${p.id}" data-id="${p.id}" checked><i style="background:${p.color}"></i><span>${p.name}</span><button data-f="${p.id}">Найти</button></label>`).join('')).join('');
     el.addEventListener('change', e => { hidden[e.target.checked ? 'delete' : 'add'](e.target.dataset.id); sync(); });
     el.addEventListener('click', e => {
       if (e.target.id === 'close') toggle(false);
+      const f = e.target.dataset.f;
+      if (f) {
+        e.preventDefault(); hidden.delete(f);
+        pick(f, true); sync(); near(f); if (innerWidth < 700) toggle(false); return;
+      }
       const g = e.target.dataset.g; if (!g) return;
       const ids = all.filter(p => p.group === g).map(p => p.id), off = ids.some(i => !hidden.has(i));
       ids.forEach(i => hidden[off ? 'add' : 'delete'](i)); sync();
@@ -190,8 +206,8 @@ function start() {
     Object.keys(VIEWS).map(v => `<button data-v="${v}">${v}</button>`).join('');
   $('views').addEventListener('click', e => {
     if (e.target.dataset.v) view(VIEWS[e.target.dataset.v]);
-    if (e.target.id === 'glass') { ghost = !ghost; e.target.setAttribute('aria-pressed', ghost); look(); }
-    if (e.target.id === 'all') { hidden.clear(); sync(); }
+    if (e.target.id === 'glass') { focus = null; ghost = !ghost; e.target.setAttribute('aria-pressed', ghost); look(); }
+    if (e.target.id === 'all') { focus = null; hidden.clear(); sync(); }
   });
   $('open').addEventListener('click', () => toggle(true));
   $('hide').addEventListener('click', () => { hidden.add(picked); pick(null); sync(); });

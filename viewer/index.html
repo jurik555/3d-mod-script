@@ -47,7 +47,7 @@ label i{width:12px;height:12px;border-radius:3px;border:1px solid #0003;flex:non
 <body>
 <main>
   <canvas id="view" aria-label="Трёхмерная модель дрона"></canvas>
-  <header><h1>Модель дрона, версия 5.3.1</h1><p id="info">Крути пальцем или мышью. Нажми на деталь, чтобы узнать название.</p></header>
+  <header><h1>Модель дрона, версия 5.3.2</h1><p id="info">Крути пальцем или мышью. Нажми на деталь, чтобы узнать название.</p></header>
   <button id="open" aria-expanded="false">Детали</button>
   <div id="sel" hidden><button id="hide">Скрыть деталь</button><button id="solo">Только её</button></div>
   <div id="load">Загружаю модель…</div>
@@ -65,7 +65,7 @@ label i{width:12px;height:12px;border-radius:3px;border:1px solid #0003;flex:non
 const $ = id => document.getElementById(id);
 const STEPS = ['Дрон собран', 'Обтекатель: 6 винтов по бортам, снять вверх', 'Хвостовой люк: 2 винта, батарея выходит назад',
   'Нижний корпус: 5 винтов, снять вниз, ESC стоят в нём', 'Камера и рамка вокруг неё', 'Электроника на палубе',
-  'Видеолиния, AS60 и их подвес', 'Лучи, хомуты и крестовина'];
+  'Видеолиния, AS60, питание камеры и их подвес', 'Лучи, хомуты и крестовина'];
 const VIEWS = {'Общий': [1, -.95, .6], 'Спереди': [1, 0, .08], 'Сбоку': [0, -1, .08], 'Сзади': [-1, 0, .08], 'Сверху': [-.001, 0, 1], 'Снизу': [-.001, 0, -1]};
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 

@@ -184,7 +184,7 @@ EXPLODE = {"canopy_front": (45, 0, 150), "canopy_rear": (-45, 0, 150), "tail_cap
            "ref_gimbal": (60, 0, -170), "ref_esc": (0, 0, -95), "deck": (0, 0, 50),
            "ref_pixhawk": (0, 0, 50), "ref_damper": (0, 0, 50), "ref_orange": (0, 0, 50),
            "ref_receiver": (0, 0, 80), "rx_shelf": (0, 0, 65), "rack": (0, 0, 20), "ref_capture": (0, 0, -20),
-           "ref_usbc": (0, 0, -20), "ref_as60": (0, 0, -20), "ref_xt60": (0, 0, -20), "ref_hdmi": (0, 0, -20), "ref_pdb": (0, 0, 50), "ref_power": (0, 0, 50), "ref_power_main": (0, 0, -20),
+           "ref_usbc": (0, 0, -20), "ref_as60": (0, 0, -20), "ref_lm2596": (0, 0, -20), "ref_xt60": (0, 0, -20), "ref_hdmi": (0, 0, -20), "ref_pdb": (0, 0, 50), "ref_power": (0, 0, 50), "ref_power_main": (0, 0, -20),
            "tube_clamp": (0, 0, -30), "motor_leg": (0, 0, -45), "ref_motor": (0, 0, 50),
            "ref_prop": (0, 0, 75), "motor_top": (0, 0, 20)}
 OUTWARD = ("ref_motor", "ref_prop", "motor_top", "motor_leg", "tube_0", "tube_1", "tube_2", "tube_3",

@@ -33,7 +33,7 @@ PARTS = {
     "tail_cap": ("Хвостовой люк", "Корпус", BLACK, None),
     "chin": ("Рамка гимбала", "Корпус", DARK, None),
     "deck": ("Палуба", "Рама", WHITE, None),
-    "rack": ("Подвес захвата и AS60", "Рама", WHITE, None),
+    "rack": ("Подвес захвата, AS60 и LM2596", "Рама", WHITE, None),
     "rx_shelf": ("Полка приёмника", "Рама", WHITE, None),
     "hub": ("Крестовина", "Рама", WHITE, None),
     "tube_clamp": ("Хомут трубки", "Лучи", WHITE, ANGLES),
@@ -45,7 +45,7 @@ PARTS = {
 REF_NAMES = {"battery": "Батарея", "pixhawk": "Pixhawk", "damper": "Виброразвязка", "orange_pi": "Orange Pi",
              "receiver": "Приёмник", "pdb": "PDB", "power_module": "Power module", "gimbal": "Гимбал",
              "esc": "ESC", "hdmi_adapter": "Адаптер micro-HDMI", "hdmi_mm": "HDMI папа-папа",
-             "capture": "Видеозахват", "as60": "Антиискровой AS60", "xt60_battery": "XT60 батареи",
+             "capture": "Видеозахват", "as60": "Антиискровой AS60", "lm2596": "LM2596 камеры", "xt60_battery": "XT60 батареи",
              "xt60_main": "XT60 к PDB", "power_main": "Провод к PDB",
              "capture_tail": "Видеозахват, хвостик", "usbc_plug": "Вилка Type-C", "usbc_cable": "Кабель Type-C",
               "motor": "Мотор", "prop": "Диск винта"}

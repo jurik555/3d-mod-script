@@ -1,4 +1,4 @@
-"""Параметрическая рама-корпус спасательного дрона, версия 5.3.3 (CadQuery).
+"""Параметрическая рама-корпус спасательного дрона, версия 5.4 (CadQuery).
 
 Запуск:  python drone_frame.py [--check]    (--check: поиск пересечений деталей)
 Результат: папка out/ с STEP (для Onshape) и STL (для печати) по каждой детали
@@ -89,7 +89,9 @@ AS60 = (51.0, 24.0, 13.5)          # антиискровой переходни
 AS60_BOARD = 34.0                  # широкая часть (плата в термоусадке)
 LM2596 = (43.5, 21.5, 14.0)        # преобразователь 12 В для камеры (снято с фото на сетке, высота по каталогу)
 LM2596_HOLES = (30.0, 16.0)        # два отверстия по диагонали, винты M2.5
-PDB = (36.0, 36.0)                 # плата распределения питания (ИЗМЕРИТЬ свою)
+PDB = (50.5, 50.5)                 # Matek FCHUB-12S V2 (по руководству); на те же стойки встаёт и плата 36 x 36
+PDB_TAB = (4.8, 19.5)              # выступ под провода батареи, смотрит назад
+PDB_R = 8.0                        # скругление углов платы
 PDB_HOLES = 30.5
 PDB_STANDOFF_H = 5.0
 PM = (25.0, 21.0, 9.0)             # power module 3DR (ИЗМЕРИТЬ)
@@ -181,10 +183,11 @@ X_TAIL = -116.0                    # стык нижнего корпуса и �
 # Раскладка на палубе (центры)
 PIXHAWK_POS = (4.0, 0.0)
 OPI_POS = (-64.0, 0.0)              # поперёк, портами Type-C назад
-PDB_POS = (77.5, 13.4)
-PM_POS = (88.5, -16.5)
+PDB_POS = (85.0, 0.0)
+PM_POS = (0.0, -16.5)               # под крестовиной, над батареей, между канавками трубок
+PM_WALL = 5.0                      # высота бортиков на крестовине
 CABLE_NOTCH = (8.0, -13.0, 13.0)          # вырез у хвоста под провод батареи (разъём у люка)
-CANOPY_SCREW_X = (107.0, 16.0, -112.0)   # винты обтекателя по бортам
+CANOPY_SCREW_X = (117.0, 16.0, -112.0)   # винты обтекателя по бортам
 CANOPY_SCREW_Z = 11.0
 TAB_T, TAB_L = 7.5, 9.0
 LOWER_SCREWS = [(45.0, -14.0)]     # слева место занято видеотрактом; ещё 4 винта держат низ за хомуты трубок (SHELL_SCREW)
@@ -256,6 +259,7 @@ TUBE_Z = -10.5                     # ось трубки
 TUBE_X = (38.0, MOTOR_R - 12.0)
 TUBE_L = TUBE_X[1] - TUBE_X[0]
 SPLIT_GAP = 0.2                    # недожим каждой половины хомута
+PM_TOP = TUBE_Z + SPLIT_GAP - 0.3  # верх power module
 
 # Крестовина и хомуты
 HUB_X, HUB_W = 74.0, 31.0
@@ -505,8 +509,6 @@ def make_deck():
     deck = deck.union(cyls(pdb, 7.0, top, PDB_STANDOFF_H))
     deck = deck.cut(cyls(pdb, INSERT_D, top + PDB_STANDOFF_H - INSERT_H, INSERT_H))
 
-    deck = deck.union(rect_ring(PM_POS, (PM[0] + 2 * FIT, PM[1] + 2 * FIT), 1.6, top, 3.0))
-
     # Провод батареи: вырез у хвоста, разъём доступен через люк
     deck = deck.cut(zbox(DECK_X[0] - 1, DECK_X[0] + CABLE_NOTCH[0],
                          CABLE_NOTCH[1], CABLE_NOTCH[2], -1, top + 1))
@@ -541,7 +543,14 @@ def make_hub():
     gimbal = square_pts((GIMBAL_X, 0), *GIMBAL_HOLES)
     hub = hub.cut(cyls(gimbal, 8.0, -50, 60))
     pts = [arm_point(a, x, y) for a in ARM_ANGLES for x, y in CLAMP_BOLTS + [(CLAMP_PIN_X, 0)]]
-    return hub.cut(cyls(pts, M3_CLEAR, -50, 60))
+    hub = hub.cut(cyls(pts, M3_CLEAR, -50, 60))
+    # Power module снизу: два бортика, стяжка проходит сквозь них и по канавке над модулем
+    (x, y), zb = PM_POS, TUBE_Z + SPLIT_GAP
+    for s in (-1, 1):
+        y0, y1 = sorted((y + s * (PM[1] / 2 + FIT), y + s * (PM[1] / 2 + FIT + 1.6)))
+        hub = hub.union(zbox(x - 12.5, x + 12.5, y0, y1, zb - PM_WALL, zb + 1.5))    # внутренний — мостом над отверстием
+    return hub.cut(zbox(x - 2.5, x + 2.5, y - 16, y + 16, zb - 0.01, zb + 1.8)).cut(
+        zbox(x - 2.5, x + 2.5, y - 16, y + 16, zb - 1.0, zb))
 
 
 def make_tube_clamp():
@@ -776,10 +785,10 @@ def make_rack():
 
 
 def make_rx_shelf():
-    """Полка приёмника: три ножки стоят на плате питания, винты M3 насквозь. Печатать вверх ногами."""
+    """Полка приёмника: ножки стоят на плате питания, винты M3 насквозь. Печатать вверх ногами."""
     z0 = DECK_T + PDB_STANDOFF_H + 1.7
     z1 = z0 + RX_LEG_H
-    holes = square_pts(PDB_POS, PDB_HOLES, PDB_HOLES)[:3]      # у четвёртой мешает борт
+    holes = square_pts(PDB_POS, PDB_HOLES, PDB_HOLES)
     (rx, ry), (px, py) = RX_POS, PDB_POS
     h = PDB_HOLES / 2 + 3.5
     lx, ly = RX[1] / 2 + FIT, RX[0] / 2 + FIT              # приёмник стоит поперёк
@@ -969,10 +978,13 @@ def video_line():
         side(ax - AS60[0] / 2, ax + AS60[0] / 2, 16.0, 8.5, ay, az))
     g["xt60_battery"] = side(ax - AS60[0] / 2 - 17, ax - AS60[0] / 2, 16.0, 8.5, ay, az)
     g["xt60_main"] = side(ax + AS60[0] / 2, ax + AS60[0] / 2 + 17, 16.0, 8.5, ay, az)
+    # Power module в разрыве силовой линии; дальше провод вверх через вырез к выступу платы питания
     xs, ys = CABLE_SLOTS[1]
-    g["power_main"], _ = cable([(ax + AS60[0] / 2 + 17, ay, az), (0, -8.0, -16.5), (22, -7.0, -17), (42, -5.3, -17),
-                                (xs - 0.5, -9, -8), (xs - 0.5, -10, 6)], 6.0, (1, 0, 0), (0, 0, 1))
-    return g, length
+    px, py, pz = *PM_POS, PM_TOP - PM[2] / 2
+    g["pm_in"], ln_in = cable([(ax + AS60[0] / 2 + 17, ay, az), (px - PM[0] / 2, py, pz)], 6.0, (1, 0, 0))
+    g["power_main"], ln_out = cable([(px + PM[0] / 2, py, pz), (30, -9.0, -17), (42, -5.3, -17), (xs - 0.5, -9, -8),
+                                     (xs + 0.5, -9, 6)], 6.0, (1, 0, 0), (0.2, 0, 1))
+    return g, length, (ln_in, ln_out)
 
 
 def placed_parts(parts):
@@ -1013,6 +1025,15 @@ def ghost_orange_pi(z):
     return b
 
 
+def ghost_pdb(z):
+    """Matek FCHUB-12S V2: плата с выступом назад и детали между отверстиями."""
+    x, y = PDB_POS
+    b = ghost_box((*PDB, 1.6), PDB_POS, z).edges("|Z").fillet(PDB_R)
+    b = b.union(zbox(x - PDB[0] / 2 - PDB_TAB[0], x, y - PDB_TAB[1] / 2, y + PDB_TAB[1] / 2, z, z + 1.6))
+    return (b.union(ghost_box((38.0, 20.0, 6.0), PDB_POS, z)).union(ghost_box((22.0, 46.0, 6.0), PDB_POS, z))
+            .cut(cyls(square_pts(PDB_POS, PDB_HOLES, PDB_HOLES), 3.0, z - 1, 10)))
+
+
 def ghost_parts():
     """Макеты компонентов."""
     top = DECK_T
@@ -1024,9 +1045,8 @@ def ghost_parts():
         "orange_pi": ghost_orange_pi(top + OPI_STANDOFF_H),
         "receiver": ghost_box((RX[1], RX[0], RX[2]), RX_POS,
                               top + PDB_STANDOFF_H + 1.7 + RX_LEG_H + RX_SHELF_T),
-        "pdb": ghost_box((*PDB, 1.6), PDB_POS, top + PDB_STANDOFF_H).union(
-            ghost_box((22, 22, 5.0), PDB_POS, top + PDB_STANDOFF_H)),
-        "power_module": ghost_box(PM, PM_POS, top),
+        "pdb": ghost_pdb(top + PDB_STANDOFF_H),
+        "power_module": ghost_box(PM, PM_POS, PM_TOP - PM[2]),
         "battery": ghost_box(BATTERY, (BATT_FRONT - BATTERY[0] / 2, 0), BATT_Z0),
         "gimbal": ghost_box(GIMBAL_BASE, (GIMBAL_X, 0), -GIMBAL_SPACER - GIMBAL_BASE[2]).union(
             cyls([(GIMBAL_X, 0)], GIMBAL[0], -GIMBAL_SPACER - GIMBAL[2], GIMBAL[2] - GIMBAL_BASE[2] - 6))
